@@ -5,7 +5,7 @@ import pytest
 from conftest import MakePhoto
 
 from cindy import exiftool
-from cindy.exiftool import parse_output, read_metadata, run_exiftool
+from cindy.exiftool import get_batch_size, parse_output, read_metadata, run_exiftool
 
 
 def test_parse_output() -> None:
@@ -31,16 +31,32 @@ def test_parse_output_rejects_different_files(returned: list[str]) -> None:
 
 
 def test_parse_output_rejects_values_that_are_not_text() -> None:
-    output = json.dumps([{"SourceFile": "a.jpg", "CreateDate": 2024}])
+    output = json.dumps([{"SourceFile": "a.jpg", "CreateDate": ["2024"]}])
 
-    with pytest.raises(TypeError, match=r"CreateDate in a\.jpg: 2024"):
+    with pytest.raises(TypeError, match=r"CreateDate in a\.jpg"):
         parse_output(output, [Path("a.jpg")])
+
+
+def test_parse_output_keeps_numbers_as_text() -> None:
+    output = '[{"SourceFile": "a.mp3", "DateTimeOriginal": 2005, "CreateDate": 1.50}]'
+
+    assert parse_output(output, [Path("a.mp3")]) == {
+        Path("a.mp3"): {"DateTimeOriginal": "2005", "CreateDate": "1.50"}
+    }
+
+
+@pytest.mark.parametrize(
+    ("files_count", "expected"),
+    [(0, 20), (200, 20), (1000, 100), (1001, 101), (100_000, 500)],
+)
+def test_get_batch_size(files_count: int, expected: int) -> None:
+    assert get_batch_size(files_count, workers=10) == expected
 
 
 def test_read_metadata_covers_all_batches(
     make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(exiftool, "BATCH_SIZE", 2)
+    monkeypatch.setattr(exiftool, "MAX_BATCH_SIZE", 2)
     paths = [
         make_photo(f"{day}.jpg", CreateDate=f"2024:05:0{day} 10:00:00")
         for day in range(1, 4)

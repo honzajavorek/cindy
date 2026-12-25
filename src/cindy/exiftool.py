@@ -1,35 +1,46 @@
 """Reads metadata of files using exiftool"""
 
 import json
+import os
 import subprocess
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
+from math import ceil
 from pathlib import Path
 
 # Don't add -fast2 to speed things up, it loses dates of videos
 TAGS = (
     "Error",
+    "Warning",
     "MIMEType",
     "CreationDate",
     "CreateDate",
     "DateTimeOriginal",
 )
 
-# Starting exiftool is slow, reading a file is fast. With 600 photos on 10 cores,
-# this was 29x faster than one file at a time and 3x faster than a single batch
-BATCH_SIZE = 100
+# Starting exiftool is slow, reading a file is fast, so small batches don't pay off.
+# Large ones could exceed the system's limit on the length of a command
+MIN_BATCH_SIZE = 20
+MAX_BATCH_SIZE = 500
 
 
 def read_metadata(paths: Sequence[Path]) -> dict[Path, dict[str, str]]:
     """Read tags of the files, running exiftool on several batches at once"""
-    batches = list(batched(paths, BATCH_SIZE, strict=False))
+    # More workers than cores, as they also wait for the disk
+    workers = (os.process_cpu_count() or 1) + 4
+    batches = list(batched(paths, get_batch_size(len(paths), workers), strict=False))
     metadata: dict[Path, dict[str, str]] = {}
-    with ThreadPoolExecutor() as executor:
+    with ThreadPoolExecutor(workers) as executor:
         outputs = executor.map(run_exiftool, batches)
         for batch, output in zip(batches, outputs, strict=True):
             metadata |= parse_output(output, batch)
     return metadata
+
+
+def get_batch_size(files_count: int, workers: int) -> int:
+    """Split files evenly among workers, within reasonable limits"""
+    return min(max(ceil(files_count / workers), MIN_BATCH_SIZE), MAX_BATCH_SIZE)
 
 
 def run_exiftool(paths: Sequence[Path]) -> str:
@@ -52,7 +63,8 @@ def run_exiftool(paths: Sequence[Path]) -> str:
 def parse_output(output: str, paths: Sequence[Path]) -> dict[Path, dict[str, str]]:
     """Parse exiftool's JSON, making sure it covers exactly the given files"""
     metadata: dict[Path, dict[str, str]] = {}
-    for item in json.loads(output):
+    # Values that look like numbers aren't quoted, e.g. if a date is just a year
+    for item in json.loads(output, parse_int=str, parse_float=str):
         path = Path(item.pop("SourceFile"))
         for tag, value in item.items():
             if not isinstance(value, str):

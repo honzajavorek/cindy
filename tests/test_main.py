@@ -100,6 +100,7 @@ def test_leaves_other_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None
     (tmp_path / "notes.txt").write_text("hello")
     (tmp_path / "blob.bin").write_bytes(bytes([0, 1, 2, 3]) * 100)
     (tmp_path / ".localized").touch()
+    (tmp_path / "link.jpg").symlink_to("album/a.jpg")
     before = tree(tmp_path)
 
     result = run(str(tmp_path))
@@ -113,6 +114,7 @@ def test_leaves_other_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None
         "notes.txt": "not a photo or video",
         "blob.bin": "not a photo or video",
         ".localized": "hidden",
+        "link.jpg": "a link",
     }.items():
         assert f"Skipping {tmp_path / name}: {reason}" in result.output
 
@@ -151,6 +153,54 @@ def test_file_in_place_of_target_directory(
     assert result.exit_code == 1
     assert f"{tmp_path / '2024-05-01'} is not a directory" in result.output
     assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01"}
+
+
+def test_target_directory_is_not_writable(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:04:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    directory = tmp_path / "2024-05-01"
+    directory.mkdir(mode=0o555)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert f"{directory} is not writable" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg"}
+
+
+@pytest.mark.parametrize("link", ["2024-05-01", "2024-05-01/b.jpg"])
+def test_broken_link_in_place_of_target(
+    link: str, tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:04:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    path = tmp_path / link
+    path.parent.mkdir(exist_ok=True)
+    path.symlink_to("nowhere")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Nothing was moved" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg"}
+    assert path.is_symlink()
+
+
+def test_says_how_far_it_got_if_moving_fails(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    tmp_path.chmod(0o555)
+    try:
+        result = run(str(tmp_path))
+    finally:
+        tmp_path.chmod(0o755)
+
+    assert result.exit_code == 1
+    assert "Moved 0 of 1 files" in result.output
+    assert tree(tmp_path) == {"a.jpg"}
 
 
 def test_moves_nothing_if_any_file_is_bad(

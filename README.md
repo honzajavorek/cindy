@@ -24,9 +24,9 @@ $ cindy ~/Pictures/unsorted
 Without an argument, Cindy sorts the current directory.
 It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2024-05-01/x.jpg`.
 
--   Directories, hidden files, files that aren't photos or videos, and photos without a date stay where they are.
+-   Directories, links, hidden files, files that aren't photos or videos, and photos without a date stay where they are.
 -   If any file is damaged, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
--   Videos without a time zone are sorted by the time zone of your computer.
+-   Videos with the date in UTC are sorted by the time zone of your computer.
 
 ## Development
 

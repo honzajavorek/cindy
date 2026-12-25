@@ -14,6 +14,8 @@ DATETIME_FORMATS = (
     "%Y:%m:%d %H:%M:%S%z",
     "%Y:%m:%d %H:%M:%S.%f",
     "%Y:%m:%d %H:%M:%S.%f%z",
+    "%Y:%m:%d %H:%M",
+    "%Y:%m:%d %H:%M%z",
     "%Y:%m:%d",
 )
 
@@ -31,20 +33,32 @@ def find_date_taken(
 ) -> DateTaken | None:
     """Pick the date from the file's tags, or return None if there isn't any
 
-    Videos store CreateDate in UTC, so it's converted to the given time zone.
+    Videos often store dates in UTC, so those are converted to the given time zone.
     None means the time zone of the computer.
     """
     for tag in VIDEO_TAGS if is_video else PHOTO_TAGS:
         value = metadata.get(tag, "")
-        # Cameras without a set clock write zeros
-        if not value or value.startswith("0000"):
+        if is_empty(value):
             continue
         taken_at = parse_datetime(value)
-        if is_video and tag == "CreateDate" and taken_at.tzinfo is None:
+        # QuickTime has CreateDate in UTC without saying so, Matroska has Z in dates.
+        # Dates with other offsets already are local to where the video was taken
+        is_utc = value.endswith("Z") or (
+            tag == "CreateDate" and taken_at.tzinfo is None
+        )
+        if is_video and is_utc:
             local = taken_at.replace(tzinfo=UTC).astimezone(timezone)
             return DateTaken(local.date(), f"{tag} {value} converted from UTC")
         return DateTaken(taken_at.date(), f"{tag} {value}")
     return None
+
+
+def is_empty(value: str) -> bool:
+    """Tell if it's what cameras write when they don't know the date
+
+    That's either zeros, or a date with spaces instead of numbers.
+    """
+    return value.startswith("0000") or not value.strip(" :")
 
 
 def parse_datetime(value: str) -> datetime:

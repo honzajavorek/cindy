@@ -33,10 +33,15 @@ def main(images_dir: Path) -> None:
             click.echo(f"Problem with {failure.path}: {failure.reason}", err=True)
         raise click.ClickException("Nothing was moved")
 
-    for move in plan.moves:
+    for count, move in enumerate(plan.moves):
         click.echo(f"Moving {move.source} to {move.target}, using {move.date_origin}")
-        move.target.parent.mkdir(exist_ok=True)
-        move.source.rename(move.target)
+        try:
+            move.target.parent.mkdir(exist_ok=True)
+            move.source.rename(move.target)
+        except OSError as e:
+            raise click.ClickException(
+                f"{e}. Moved {count} of {len(plan.moves)} files, run again for the rest"
+            ) from e
 
 
 def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
@@ -47,6 +52,9 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
         # E.g. .DS_Store, or .localized, which is empty and exiftool fails on it
         if path.name.startswith("."):
             skipped.append(Problem(path, "hidden"))
+        elif path.is_symlink():
+            # Relative links would stop working
+            skipped.append(Problem(path, "a link"))
         elif not path.is_file():
             skipped.append(Problem(path, "not a file"))
         else:
@@ -59,8 +67,12 @@ def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
     conflicts: list[Problem] = []
     for move in moves:
         directory = move.target.parent
-        if directory.exists() and not directory.is_dir():
+        if not os.path.lexists(directory):
+            continue
+        if not directory.is_dir():
             conflicts.append(Problem(move.source, f"{directory} is not a directory"))
+        elif not os.access(directory, os.W_OK | os.X_OK):
+            conflicts.append(Problem(move.source, f"{directory} is not writable"))
         elif os.path.lexists(move.target):
             conflicts.append(Problem(move.source, f"{move.target} already exists"))
     return conflicts

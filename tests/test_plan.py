@@ -64,3 +64,36 @@ def test_reports_every_failure() -> None:
         Problem(Path("bad.jpg"), "Could not parse date '2024:13:45 99:00:00'"),
     )
     assert [move.source for move in plan.moves] == [Path("good.jpg")]
+
+
+def test_undated_file_with_warning() -> None:
+    plan = plan_moves(
+        {
+            Path("cut.jpg"): {
+                "MIMEType": "image/jpeg",
+                "Warning": "JPEG format error",
+            },
+            Path("cut.mov"): {
+                "MIMEType": "video/quicktime",
+                "Warning": "Truncated 'mdat' data at offset 0x1c",
+            },
+            Path("healthy.jpg"): {
+                "MIMEType": "image/jpeg",
+                "Warning": "IPTCDigest is not current. XMP may be out of sync",
+            },
+        }
+    )
+
+    assert plan == Plan(
+        moves=(),
+        skipped=(
+            Problem(
+                Path("healthy.jpg"),
+                "no date taken (IPTCDigest is not current. XMP may be out of sync)",
+            ),
+        ),
+        failures=(
+            Problem(Path("cut.jpg"), "JPEG format error"),
+            Problem(Path("cut.mov"), "Truncated 'mdat' data at offset 0x1c"),
+        ),
+    )
