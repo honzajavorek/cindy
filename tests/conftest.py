@@ -1,0 +1,66 @@
+import base64
+import struct
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+# The smallest JPEG exiftool can write tags to
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////"
+    "////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAA"
+    "AAAAAP/aAAgBAQABPxA="
+)
+
+type MakePhoto = Callable[..., Path]
+type MakeVideo = Callable[..., Path]
+
+
+def write_tags(path: Path, tags: dict[str, str]) -> None:
+    if tags:
+        args = [f"-{tag}={value}" for tag, value in tags.items()]
+        subprocess.run(  # noqa: S603
+            ["exiftool", "-q", "-n", "-overwrite_original", *args, "--", str(path)],  # noqa: S607
+            check=True,
+        )
+
+
+def atom(kind: bytes, content: bytes) -> bytes:
+    return struct.pack(">I4s", 8 + len(content), kind) + content
+
+
+@pytest.fixture
+def make_photo(tmp_path: Path) -> MakePhoto:
+    def make(name: str, **tags: str) -> Path:
+        path = tmp_path / name
+        path.write_bytes(JPEG)
+        write_tags(path, tags)
+        return path
+
+    return make
+
+
+@pytest.fixture
+def make_video(tmp_path: Path) -> MakeVideo:
+    def make(name: str, created_at: datetime, **tags: str) -> Path:
+        created = int((created_at - datetime(1904, 1, 1, tzinfo=UTC)).total_seconds())
+        header = (
+            struct.pack(">5I", 0, created, created, 1000, 1000)
+            + struct.pack(">IH10x", 0x10000, 0x100)
+            + struct.pack(">9I", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+            + bytes(24)
+            + struct.pack(">I", 2)
+        )
+        path = tmp_path / name
+        # Phones write moov at the end of the file, where exiftool -fast2 misses it
+        path.write_bytes(
+            atom(b"ftyp", b"qt  " + bytes(4) + b"qt  ")
+            + atom(b"mdat", bytes(8))
+            + atom(b"moov", atom(b"mvhd", header))
+        )
+        write_tags(path, tags)
+        return path
+
+    return make

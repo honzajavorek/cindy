@@ -1,0 +1,60 @@
+import json
+from pathlib import Path
+
+import pytest
+from conftest import MakePhoto
+
+from cindy import exiftool
+from cindy.exiftool import parse_output, read_metadata, run_exiftool
+
+
+def test_parse_output() -> None:
+    output = json.dumps(
+        [
+            {"SourceFile": "a.jpg", "MIMEType": "image/jpeg"},
+            {"SourceFile": "b.jpg", "Error": "File is empty"},
+        ]
+    )
+
+    assert parse_output(output, [Path("a.jpg"), Path("b.jpg")]) == {
+        Path("a.jpg"): {"MIMEType": "image/jpeg"},
+        Path("b.jpg"): {"Error": "File is empty"},
+    }
+
+
+@pytest.mark.parametrize("returned", [[], ["a.jpg"], ["a.jpg", "b.jpg", "c.jpg"]])
+def test_parse_output_rejects_different_files(returned: list[str]) -> None:
+    output = json.dumps([{"SourceFile": name} for name in returned])
+
+    with pytest.raises(ValueError, match="different files"):
+        parse_output(output, [Path("a.jpg"), Path("b.jpg")])
+
+
+def test_parse_output_rejects_values_that_are_not_text() -> None:
+    output = json.dumps([{"SourceFile": "a.jpg", "CreateDate": 2024}])
+
+    with pytest.raises(TypeError, match=r"CreateDate in a\.jpg: 2024"):
+        parse_output(output, [Path("a.jpg")])
+
+
+def test_read_metadata_covers_all_batches(
+    make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(exiftool, "BATCH_SIZE", 2)
+    paths = [
+        make_photo(f"{day}.jpg", CreateDate=f"2024:05:0{day} 10:00:00")
+        for day in range(1, 4)
+    ]
+
+    metadata = read_metadata(paths)
+
+    assert {path.name: tags["CreateDate"] for path, tags in metadata.items()} == {
+        "1.jpg": "2024:05:01 10:00:00",
+        "2.jpg": "2024:05:02 10:00:00",
+        "3.jpg": "2024:05:03 10:00:00",
+    }
+
+
+def test_run_exiftool_raises_if_there_is_no_output(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="File not found"):
+        run_exiftool([tmp_path / "missing.jpg"])

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Checks that aren't covered by the tests and ruff. To turn it on in a fresh clone:
+# git config core.hooksPath .githooks
+set -euo pipefail
+uv lock --check --quiet
+uv run --quiet mypy

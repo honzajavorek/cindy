@@ -1,0 +1,168 @@
+"""Runs the whole program with real exiftool on temporary directories"""
+
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner, Result
+from conftest import JPEG, MakePhoto, MakeVideo
+
+from cindy.__main__ import main
+
+
+def run(*args: str) -> Result:
+    return CliRunner().invoke(main, args)
+
+
+def tree(directory: Path) -> set[str]:
+    return {
+        str(path.relative_to(directory))
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.fixture
+def _prague(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "Europe/Prague")
+        time.tzset()
+        yield
+    time.tzset()
+
+
+def test_sorts_photos_by_date(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 11:00:00")
+    make_photo("dvě ž.jpg", DateTimeOriginal="2024:06:01 10:00:00")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "2024-05-01/a.jpg",
+        "2024-05-01/b.jpg",
+        "2024-06-01/dvě ž.jpg",
+    }
+    assert "using CreateDate 2024:05:01 10:00:00" in result.output
+
+
+@pytest.mark.parametrize("args", [[], ["."]])
+def test_sorts_current_directory(
+    args: list[str],
+    tmp_path: Path,
+    make_photo: MakePhoto,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("-b.jpg", CreateDate="2024:05:01 10:00:00")
+    monkeypatch.chdir(tmp_path)
+
+    result = run(*args)
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"2024-05-01/a.jpg", "2024-05-01/-b.jpg"}
+
+
+@pytest.mark.usefixtures("_prague")
+def test_sorts_videos_by_local_date(tmp_path: Path, make_video: MakeVideo) -> None:
+    night = datetime(2024, 5, 1, 22, 30, tzinfo=UTC)
+    make_video("utc.mov", night)
+    make_video("tokyo.mov", night, **{"Keys:CreationDate": "2024:05:03 07:30:00+09:00"})
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"2024-05-02/utc.mov", "2024-05-03/tokyo.mov"}
+    assert "converted from UTC" in result.output
+
+
+def test_repeated_run_adds_to_sorted_photos(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    run(str(tmp_path))
+    make_photo("b.jpg", CreateDate="2024:05:01 11:00:00")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"2024-05-01/a.jpg", "2024-05-01/b.jpg"}
+
+
+def test_leaves_other_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
+    (tmp_path / "album").mkdir()
+    (tmp_path / "empty").mkdir()
+    make_photo("album/a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("undated.jpg")
+    (tmp_path / "notes.txt").write_text("hello")
+    (tmp_path / "blob.bin").write_bytes(bytes([0, 1, 2, 3]) * 100)
+    (tmp_path / ".localized").touch()
+    before = tree(tmp_path)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == before
+    for name, reason in {
+        "album": "not a file",
+        "empty": "not a file",
+        "undated.jpg": "no date taken",
+        "notes.txt": "not a photo or video",
+        "blob.bin": "not a photo or video",
+        ".localized": "hidden",
+    }.items():
+        assert f"Skipping {tmp_path / name}: {reason}" in result.output
+
+
+def test_empty_directory(tmp_path: Path) -> None:
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert "Reading 0 files" in result.output
+
+
+def test_never_overwrites_photos(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 09:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    existing = tmp_path / "2024-05-01" / "b.jpg"
+    existing.parent.mkdir()
+    existing.write_bytes(JPEG)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert f"{existing} already exists" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01/b.jpg"}
+    assert existing.read_bytes() == JPEG
+
+
+def test_file_in_place_of_target_directory(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:04:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "2024-05-01").write_text("hello")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert f"{tmp_path / '2024-05-01'} is not a directory" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01"}
+
+
+def test_moves_nothing_if_any_file_is_bad(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("bad.jpg", CreateDate="2024:13:45 99:00:00")
+    (tmp_path / "empty.jpg").touch()
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert tree(tmp_path) == {"a.jpg", "bad.jpg", "empty.jpg"}
+    assert "Could not parse date '2024:13:45 99:00:00'" in result.output
+    assert "File is empty" in result.output

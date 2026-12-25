@@ -1,11 +1,11 @@
 [project]
 name = "cindy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sorts photos to directories by date, with or without the help of a flock of doves"
 authors = [{ name = "Honza Javorek", email = "mail@honzajavorek.cz" }]
 license = "MIT"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 dependencies = [
 	"click>=8.1.8",
 ]
@@ -16,6 +16,56 @@ Repository = "https://github.com/honzajavorek/cindy/"
 [project.scripts]
 cindy = "cindy.__main__:main"
 
+[dependency-groups]
+dev = [
+	"mypy>=2.5.0",
+	"pytest>=9.2.0",
+	"pytest-cov>=7.1.0",
+	"ruff>=0.17.8",
+]
+
 [build-system]
 requires = ["uv_build>=0.11.7,<0.15"]
 build-backend = "uv_build"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+	"COM812", # conflicts with the formatter
+	"CPY",    # the license is in LICENSE
+	"D203",   # conflicts with D211
+	"D213",   # conflicts with D212
+	"D400",   # single-sentence docstrings don't end with a period
+	"D415",   # same as D400
+	"EM",     # messages are fine inline
+	"TC",     # lazy imports of types aren't worth the noise
+	"TRY003", # same as EM
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+	"D",       # test names say what they test
+	"INP001",  # tests aren't a package
+	"PLR2004", # plain values are fine in tests
+	"S101",    # pytest uses assert
+]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+enable_error_code = ["ignore-without-code", "possibly-undefined", "redundant-expr", "truthy-bool"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-config", "--strict-markers"]
+filterwarnings = ["error"]
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+source = ["cindy"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_also = ["if __name__ == .__main__.:"]

@@ -1,119 +1,69 @@
-from datetime import date, datetime
-import json
+"""Command line interface"""
+
+import os
+from collections.abc import Iterable
 from pathlib import Path
-import asyncio
 
 import click
 
-
-TAGS = [
-    "SubSecCreateDate",
-    "CreateDate",
-    "SubSecDateTimeOriginal",
-    "DateTimeOriginal",
-    "SubSecModifyDate",
-    "ModifyDate",
-    "FileModifyDate",
-]
-
-DATETIME_FORMATS = [
-    "%Y:%m:%d %H:%M:%S.%f%z",
-    "%Y:%m:%d %H:%M:%S%z",
-    "%Y:%m:%d %H:%M:%S.%f",
-    "%Y:%m:%d %H:%M:%S",
-    "%Y:%m:%d",
-]
-
-EXCLUDE = [
-    ".DS_Store",
-]
-
-
-semaphore = asyncio.Semaphore(10)
+from cindy.exiftool import read_metadata
+from cindy.plan import Move, Problem, plan_moves
 
 
 @click.command()
 @click.argument(
-    "images_dir", type=click.Path(exists=True, path_type=Path), default=Path.cwd()
+    "images_dir", type=click.Path(exists=True, path_type=Path), default=Path.cwd
 )
-def main(images_dir: Path):
-    asyncio.run(_main(images_dir, TAGS))
+def main(images_dir: Path) -> None:
+    """Move photos and videos in IMAGES_DIR to directories by the date they were taken
+
+    Works in the current directory by default. If there's a problem with any of the
+    files, nothing is moved.
+    """
+    files, skipped = list_files(images_dir)
+    click.echo(f"Reading {len(files)} files in {images_dir}")
+    plan = plan_moves(read_metadata(files))
+
+    for skip in (*skipped, *plan.skipped):
+        click.echo(f"Skipping {skip.path}: {skip.reason}")
+
+    failures = (*plan.failures, *find_conflicts(plan.moves))
+    if failures:
+        for failure in failures:
+            click.echo(f"Problem with {failure.path}: {failure.reason}", err=True)
+        raise click.ClickException("Nothing was moved")
+
+    for move in plan.moves:
+        click.echo(f"Moving {move.source} to {move.target}, using {move.date_origin}")
+        move.target.parent.mkdir(exist_ok=True)
+        move.source.rename(move.target)
 
 
-async def _main(images_dir: Path, tags: list[str]):
-    results = await asyncio.gather(
-        *[
-            exiftool(image_path, tags=tags)
-            for image_path in images_dir.iterdir()
-            if image_path.name not in EXCLUDE
-        ],
-        return_exceptions=True,
-    )
-
-    for result in results:
-        if isinstance(result, UnknownFileTypeError):
-            click.echo(result, err=True)
-        if isinstance(result, Exception):
-            raise result
+def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
+    """List files to read, and separately everything to skip"""
+    files: list[Path] = []
+    skipped: list[Problem] = []
+    for path in sorted(directory.iterdir()):
+        # E.g. .DS_Store, or .localized, which is empty and exiftool fails on it
+        if path.name.startswith("."):
+            skipped.append(Problem(path, "hidden"))
+        elif not path.is_file():
+            skipped.append(Problem(path, "not a file"))
         else:
-            path, tags = result
-            tag, value = get_date(tags)
-            click.echo(f"Analyzed {path}, using {tag}: {value}")
-
-            path_new = path.parent / str(parse_date(value)) / path.name
-            path_new.parent.mkdir(parents=True, exist_ok=True)
-
-            click.echo(f"Moving {path} to {path_new}")
-            path.rename(path_new)
+            files.append(path)
+    return files, skipped
 
 
-def get_date(tags: dict[str, str]) -> tuple[str, str]:
-    for tag in sorted(tags.keys(), key=TAGS.index):
-        value = tags[tag]
-        if value and not value.startswith("0000"):
-            return tag, value
-    raise ValueError("Could not find date")
-
-
-def parse_date(value: str) -> date:
-    for format in DATETIME_FORMATS:
-        try:
-            return datetime.strptime(value, format).date()
-        except ValueError:
-            pass
-    raise ValueError(f"Could not parse {value}")
-
-
-class UnknownFileTypeError(RuntimeError):
-    pass
-
-
-async def exiftool(path: Path, tags: list[str] | None = None):
-    click.echo(f"Reading {path}")
-    cmd = ["exiftool", "-json"]
-    if tags:
-        cmd += [f"-{tag}" for tag in tags]
-    cmd.extend(["--", str(path)])
-
-    async with semaphore:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await proc.communicate()
-        code = await proc.wait()
-        if code != 0:
-            stderr_text = (
-                stderr.decode().strip() or f"Error reading {path}, code: {code}"
-            )
-            if "Unknown file type" in stderr_text:
-                raise UnknownFileTypeError(stderr_text)
-            raise RuntimeError(stderr_text)
-
-        tags = json.loads(stdout.decode())[0]
-        del tags["SourceFile"]
-        return (path, tags)
+def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
+    """Find moves that would overwrite something or can't be done"""
+    conflicts: list[Problem] = []
+    for move in moves:
+        directory = move.target.parent
+        if directory.exists() and not directory.is_dir():
+            conflicts.append(Problem(move.source, f"{directory} is not a directory"))
+        elif os.path.lexists(move.target):
+            conflicts.append(Problem(move.source, f"{move.target} already exists"))
+    return conflicts
 
 
 if __name__ == "__main__":
