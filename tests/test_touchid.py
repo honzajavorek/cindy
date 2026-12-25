@@ -1,5 +1,5 @@
-import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -33,6 +33,6 @@ def test_not_confirmed(
         confirm("why")
 
 
-@pytest.mark.skipif(not shutil.which("swiftc"), reason="needs Swift")
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
 def test_swift_script_compiles() -> None:
     subprocess.run(["swiftc", "-typecheck", str(touchid.SCRIPT)], check=True)  # noqa: S603, S607
