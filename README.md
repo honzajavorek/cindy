@@ -18,7 +18,7 @@ $ uv tool install git+https://github.com/honzajavorek/cindy.git
 ## Usage
 
 ```bash
-$ cindy ~/Pictures/unsorted
+$ cindy ~/Pictures/foto/unsorted
 ```
 
 Without an argument, Cindy sorts the current directory.
@@ -27,6 +27,8 @@ Screenshots go to `screenshots` instead, even if they have a date.
 Audio goes to `audio`, and everything that isn't a photo, video or audio goes to `files`.
 That includes a few rare formats exiftool doesn't recognize as media, e.g. MIDI.
 
+-   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
+    Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Directories, links, hidden files, and photos or videos without a date (except screenshots) stay where they are.
 -   If any file is damaged according to exiftool, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
     Exiftool can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.

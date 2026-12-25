@@ -10,6 +10,7 @@ import pytest
 from click.testing import CliRunner, Result
 from conftest import JPEG, MakePhoto, MakeVideo
 
+from cindy import __main__, touchid
 from cindy.__main__ import main
 
 
@@ -23,6 +24,18 @@ def tree(directory: Path) -> set[str]:
         for path in directory.rglob("*")
         if path.is_file()
     }
+
+
+@pytest.fixture(autouse=True)
+def _allowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow the test's directory, and make sure no test asks for a real finger"""
+    monkeypatch.setattr(__main__, "ALLOWED_DIRS", (tmp_path,))
+    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo Not expected"))
+
+
+@pytest.fixture
+def _refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(__main__, "ALLOWED_DIRS", ())
 
 
 @pytest.fixture
@@ -310,3 +323,79 @@ def test_moves_nothing_if_any_file_is_bad(
     assert tree(tmp_path) == {"a.jpg", "bad.jpg", "empty.jpg"}
     assert "Could not parse date '2024:13:45 99:00:00'" in result.output
     assert "File is empty" in result.output
+
+
+@pytest.mark.usefixtures("_refused")
+def test_refuses_other_directories(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    monkeypatch.chdir(tmp_path)
+
+    for args in ([], [str(tmp_path)]):
+        result = run(*args)
+
+        assert result.exit_code == 1
+        assert f"Refusing to sort {tmp_path.resolve()}" in result.output
+        assert '"foto"' in result.output
+        assert "--force" in result.output
+        assert tree(tmp_path) == {"a.jpg"}
+
+
+@pytest.mark.usefixtures("_refused")
+def test_works_in_directory_with_photos_in_its_path(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    (tmp_path / "Moje Fotografie" / "new").mkdir(parents=True)
+    make_photo("Moje Fotografie/new/a.jpg", CreateDate="2024:05:01 10:00:00")
+
+    result = run(str(tmp_path / "Moje Fotografie" / "new"))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"Moje Fotografie/new/2024-05-01/a.jpg"}
+
+
+@pytest.mark.usefixtures("_refused")
+def test_link_does_not_get_around_the_rules(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    (tmp_path / "secret").mkdir()
+    make_photo("secret/a.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "foto").symlink_to("secret")
+
+    result = run(str(tmp_path / "foto"))
+
+    assert result.exit_code == 1
+    assert tree(tmp_path) == {"secret/a.jpg"}
+
+
+@pytest.mark.usefixtures("_refused")
+@pytest.mark.parametrize("option", ["-f", "--force"])
+def test_force_needs_confirmation(
+    option: str, tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+
+    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo Canceled by user."))
+    result = run(option, str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Canceled by user." in result.output
+    assert tree(tmp_path) == {"a.jpg"}
+
+    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo confirmed"))
+    result = run(option, str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"2024-05-01/a.jpg"}
+
+
+def test_force_does_not_ask_if_not_needed(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+
+    result = run("--force", str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {"2024-05-01/a.jpg"}

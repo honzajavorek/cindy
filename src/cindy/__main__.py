@@ -7,20 +7,35 @@ from pathlib import Path
 import click
 
 from cindy.exiftool import read_metadata
+from cindy.places import PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
+from cindy.touchid import NotConfirmedError, confirm
+
+# Cindy moves all visible files, so it would make a mess of any other directory
+ALLOWED_DIRS = (Path("/Users/honza/Code/cindy"), Path("/tmp"))  # noqa: S108
 
 
 @click.command()
 @click.argument(
     "images_dir", type=click.Path(exists=True, path_type=Path), default=Path.cwd
 )
-def main(images_dir: Path) -> None:
+@click.option(
+    "-f",
+    "--force",
+    is_flag=True,
+    help="Sort a directory which isn't allowed, after confirming it with Touch ID.",
+)
+def main(images_dir: Path, *, force: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
     Screenshots, audio and other files go to directories of their own. Works in the
     current directory by default. If there's a problem with any of the files, nothing
     is moved.
+
+    Refuses to work outside of directories meant for photos, unless forced.
     """
+    check_place(images_dir, force=force)
+
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir}")
     plan = plan_moves(read_metadata(files))
@@ -43,6 +58,25 @@ def main(images_dir: Path) -> None:
             raise click.ClickException(
                 f"{e}. Moved {count} of {len(plan.moves)} files, run again for the rest"
             ) from e
+
+
+def check_place(directory: Path, *, force: bool) -> None:
+    """Stop unless the directory is allowed, or the user confirms it"""
+    directory = directory.resolve()
+    allowed_dirs = [allowed.resolve() for allowed in ALLOWED_DIRS]
+    if is_allowed(directory, allowed_dirs):
+        return
+    if not force:
+        raise click.ClickException(
+            f"Refusing to sort {directory}. It must be inside "
+            f"{', '.join(map(str, ALLOWED_DIRS))}, or a directory in its path "
+            f'must have "{PHOTOS_WORD}" in the name (upper or lower case). '
+            "Use --force to sort it anyway, you'll have to confirm it with Touch ID"
+        )
+    try:
+        confirm(f"sort all files in {directory}")
+    except NotConfirmedError as e:
+        raise click.ClickException(f"Not confirmed with Touch ID: {e}") from e
 
 
 def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
