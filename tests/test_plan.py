@@ -1,6 +1,8 @@
 from datetime import timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from cindy.plan import Move, Plan, Problem, plan_moves
 
 PHOTO = {"MIMEType": "image/jpeg", "CreateDate": "2024:05:01 10:00:00"}
@@ -28,6 +30,65 @@ def test_video_date_is_converted_to_time_zone() -> None:
     plan = plan_moves({Path("v.mov"): metadata}, timezone=timezone(timedelta(hours=2)))
 
     assert [move.target for move in plan.moves] == [Path("2024-05-02/v.mov")]
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata", "reason"),
+    [
+        ("renamed.png", {"UserComment": "Screenshot"}, "UserComment Screenshot"),
+        (
+            "phone.png",
+            {"UserComment": "Screenshot", "DateTimeOriginal": "2024:05:01 10:00:00"},
+            "UserComment Screenshot",
+        ),
+        ("Screenshot 2026-11-30 at 10-02-59 Discord.png", {}, "the file name"),
+        ("Screenshot 2026-11-30 at 10-02-59.png", {}, "the file name"),
+    ],
+)
+def test_screenshot_moves_to_its_own_directory(
+    name: str, metadata: dict[str, str], reason: str
+) -> None:
+    path = Path("photos") / name
+
+    plan = plan_moves({path: {"MIMEType": "image/png"} | metadata})
+
+    assert plan == Plan(
+        moves=(Move(path, Path("photos/screenshots") / name, reason),),
+        skipped=(),
+        failures=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata"),
+    [
+        ("a.jpg", {"UserComment": "Screenshot of my cat"}),
+        ("Screenshot of my cat.jpg", {}),
+        ("My Screenshot 2026-11-30 at 10-02-59.jpg", {}),
+        (
+            "Screenshot 2026-11-30 at 10-02-59.mov",
+            {"MIMEType": "video/quicktime", "UserComment": "Screenshot"},
+        ),
+    ],
+)
+def test_similar_files_are_not_screenshots(name: str, metadata: dict[str, str]) -> None:
+    plan = plan_moves({Path(name): PHOTO | metadata})
+
+    assert [move.target for move in plan.moves] == [Path("2024-05-01") / name]
+
+
+def test_damaged_screenshot_is_a_failure() -> None:
+    metadata = {
+        "MIMEType": "image/png",
+        "UserComment": "Screenshot",
+        "Warning": "Truncated PNG image",
+    }
+
+    plan = plan_moves({Path("a.png"): metadata})
+
+    assert plan == Plan(
+        moves=(), skipped=(), failures=(Problem(Path("a.png"), "Truncated PNG image"),)
+    )
 
 
 def test_skips_files_that_should_stay() -> None:

@@ -17,8 +17,8 @@ from cindy.plan import Move, Problem, plan_moves
 def main(images_dir: Path) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Works in the current directory by default. If there's a problem with any of the
-    files, nothing is moved.
+    Screenshots go to a directory of their own. Works in the current directory by
+    default. If there's a problem with any of the files, nothing is moved.
     """
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir}")
@@ -34,7 +34,7 @@ def main(images_dir: Path) -> None:
         raise click.ClickException("Nothing was moved")
 
     for count, move in enumerate(plan.moves):
-        click.echo(f"Moving {move.source} to {move.target}, using {move.date_origin}")
+        click.echo(f"Moving {move.source} to {move.target}, using {move.reason}")
         try:
             move.target.parent.mkdir(exist_ok=True)
             move.source.rename(move.target)

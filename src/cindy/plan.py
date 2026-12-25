@@ -1,11 +1,17 @@
 """Decides what happens to each file, without touching any of them"""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import tzinfo
 from pathlib import Path
 
 from cindy.dates import find_date_taken
+
+SCREENSHOTS_DIR = "screenshots"
+
+# Browsers name screenshots like this, but don't mark them in metadata
+SCREENSHOT_NAME = re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,7 +20,7 @@ class Move:
 
     source: Path
     target: Path
-    date_origin: str
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +71,13 @@ def plan_moves(
             failures.append(Problem(path, warning))
             continue
 
+        if kind == "image":
+            reason = find_screenshot_reason(path.name, metadata)
+            if reason:
+                target = path.parent / SCREENSHOTS_DIR / path.name
+                moves.append(Move(path, target, reason))
+                continue
+
         try:
             taken = find_date_taken(
                 metadata, is_video=kind == "video", timezone=timezone
@@ -80,3 +93,13 @@ def plan_moves(
         moves.append(Move(path, target, taken.origin))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
+
+
+def find_screenshot_reason(name: str, metadata: Mapping[str, str]) -> str | None:
+    """Explain why the image is a screenshot, or return None if it isn't"""
+    # Written by macOS and iPhone
+    if metadata.get("UserComment") == "Screenshot":
+        return "UserComment Screenshot"
+    if SCREENSHOT_NAME.match(name):
+        return "the file name"
+    return None

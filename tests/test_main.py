@@ -50,6 +50,36 @@ def test_sorts_photos_by_date(tmp_path: Path, make_photo: MakePhoto) -> None:
     assert "using CreateDate 2024:05:01 10:00:00" in result.output
 
 
+def test_separates_screenshots(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("marked.jpg", UserComment="Screenshot")
+    make_photo("Screenshot 2026-11-30 at 10-02-59 Discord.jpg")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "2024-05-01/a.jpg",
+        "screenshots/marked.jpg",
+        "screenshots/Screenshot 2026-11-30 at 10-02-59 Discord.jpg",
+    }
+    assert "using UserComment Screenshot" in result.output
+
+
+def test_does_not_overwrite_screenshots(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", UserComment="Screenshot")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "screenshots").mkdir()
+    (tmp_path / "screenshots" / "a.jpg").write_text("older")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "screenshots/a.jpg"}
+    assert (tmp_path / "screenshots" / "a.jpg").read_text() == "older"
+
+
 @pytest.mark.parametrize("args", [[], ["."]])
 def test_sorts_current_directory(
     args: list[str],
