@@ -33,7 +33,7 @@ def test_video_date_is_converted_to_time_zone() -> None:
 def test_skips_files_that_should_stay() -> None:
     plan = plan_moves(
         {
-            Path("notes.txt"): {"MIMEType": "text/plain"},
+            Path("notes.txt"): {"MIMEType": "text/plain", "Warning": "Truncated file"},
             Path("blob.bin"): {"Error": "Unknown file type"},
             Path("undated.jpg"): {"MIMEType": "image/jpeg"},
         }
@@ -54,6 +54,7 @@ def test_reports_every_failure() -> None:
     plan = plan_moves(
         {
             Path("empty.jpg"): {"Error": "File is empty"},
+            Path("cut.jpg"): PHOTO | {"Warning": "JPEG format error"},
             Path("good.jpg"): PHOTO,
             Path("bad.jpg"): PHOTO | {"CreateDate": "2024:13:45 99:00:00"},
         }
@@ -61,45 +62,7 @@ def test_reports_every_failure() -> None:
 
     assert plan.failures == (
         Problem(Path("empty.jpg"), "File is empty"),
+        Problem(Path("cut.jpg"), "JPEG format error"),
         Problem(Path("bad.jpg"), "Could not parse date '2024:13:45 99:00:00'"),
     )
     assert [move.source for move in plan.moves] == [Path("good.jpg")]
-
-
-def test_only_some_warnings_mean_damage() -> None:
-    plan = plan_moves(
-        {
-            Path("cut.jpg"): {
-                "MIMEType": "image/jpeg",
-                "Warning": "JPEG format error",
-            },
-            Path("cut.mov"): {
-                "MIMEType": "video/quicktime",
-                "CreateDate": "2024:05:01 10:00:00",
-                "Warning": "Truncated 'mdat' data at offset 0x1c",
-            },
-            Path("cut.mp4"): {
-                "MIMEType": "video/mp4",
-                "Warning": "Unknown trailer with truncated 'mdat' data at offset 0x5bb",
-            },
-            Path("dated.jpg"): PHOTO | {"Warning": "[minor] Unrecognized MakerNotes"},
-            Path("healthy.jpg"): {
-                "MIMEType": "image/jpeg",
-                "Warning": "IPTCDigest is not current. XMP may be out of sync",
-            },
-        }
-    )
-
-    assert [move.source for move in plan.moves] == [Path("dated.jpg")]
-    assert plan.skipped == (
-        Problem(
-            Path("healthy.jpg"),
-            "no date taken (IPTCDigest is not current. XMP may be out of sync)",
-        ),
-    )
-    assert [failure.path for failure in plan.failures] == [
-        Path("cut.jpg"),
-        Path("cut.mov"),
-        Path("cut.mp4"),
-    ]
-    assert plan.failures[0].reason == "JPEG format error"

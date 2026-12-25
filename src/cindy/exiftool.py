@@ -19,6 +19,15 @@ TAGS = (
     "DateTimeOriginal",
 )
 
+# Healthy files often have harmless warnings. Exiftool returns only the first warning
+# of each file, so it has to ignore those, otherwise they could hide the damage
+DAMAGE_WARNINGS = (
+    "JPEG format error",
+    "Truncated ",
+    "Unknown trailer with truncated 'mdat'",
+)
+IGNORED_WARNINGS = f"^(?!{'|'.join(DAMAGE_WARNINGS)})"
+
 # Starting exiftool is slow, reading a file is fast, so small batches don't pay off.
 # Large ones could exceed the system's limit on the length of a command
 MIN_BATCH_SIZE = 20
@@ -47,7 +56,14 @@ def run_exiftool(paths: Sequence[Path]) -> str:
     """Run exiftool and return the JSON it prints"""
     tags = [f"-{tag}" for tag in TAGS]
     result = subprocess.run(  # noqa: S603
-        ["exiftool", "-json", *tags, "--", *map(str, paths)],  # noqa: S607
+        [  # noqa: S607
+            "exiftool",
+            "-json",
+            *("-api", f"NoWarning={IGNORED_WARNINGS}"),
+            *tags,
+            "--",
+            *map(str, paths),
+        ],
         capture_output=True,
         check=False,
         encoding="utf-8",

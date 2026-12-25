@@ -8,7 +8,7 @@ The task is easier with a tool which takes a bunch of photos and sorts them to d
 
 ## Installation
 
-Cindy needs Python 3.15 or newer and [exiftool](https://exiftool.org/) in the path.
+Cindy needs Python 3.15 or newer and [exiftool](https://exiftool.org/) 12.62 or newer in the path.
 
 ```bash
 $ brew install exiftool

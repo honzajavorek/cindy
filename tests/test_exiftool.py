@@ -1,8 +1,10 @@
 import json
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
-from conftest import MakePhoto
+from conftest import JPEG, MakePhoto
 
 from cindy import exiftool
 from cindy.exiftool import get_batch_size, parse_output, read_metadata, run_exiftool
@@ -74,3 +76,33 @@ def test_read_metadata_covers_all_batches(
 def test_run_exiftool_raises_if_there_is_no_output(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="File not found"):
         run_exiftool([tmp_path / "missing.jpg"])
+
+
+def png_chunk(kind: bytes, content: bytes) -> bytes:
+    checksum = zlib.crc32(kind + content)
+    return struct.pack(">I4s", len(content), kind) + content + checksum.to_bytes(4)
+
+
+def test_only_damage_is_reported_as_warning(tmp_path: Path) -> None:
+    # Text after the image data causes a harmless warning
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+        + png_chunk(b"IDAT", zlib.compress(bytes(2)))
+        + png_chunk(b"tEXt", b"Comment\0hello")
+    )
+    contents = {
+        "healthy.png": png + png_chunk(b"IEND", b""),
+        "cut.png": png + png_chunk(b"IEND", b"")[:6],
+        "cut.jpg": JPEG[:40],
+    }
+    for name, content in contents.items():
+        (tmp_path / name).write_bytes(content)
+
+    metadata = read_metadata([tmp_path / name for name in contents])
+
+    assert {path.name: tags.get("Warning") for path, tags in metadata.items()} == {
+        "healthy.png": None,
+        "cut.png": "Truncated PNG image",
+        "cut.jpg": "JPEG format error",
+    }
