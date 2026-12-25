@@ -37,14 +37,14 @@ def test_parse_datetime_rejects_unknown_format(value: str) -> None:
         parse_datetime(value)
 
 
-def test_photo_prefers_create_date() -> None:
+def test_photo_prefers_date_taken_to_date_digitized() -> None:
     metadata = {
         "DateTimeOriginal": "2024:05:01 10:00:00",
         "CreateDate": "2024:05:09 10:00:00",
     }
 
     assert find_date_taken(metadata, is_video=False) == DateTaken(
-        date(2024, 5, 9), "CreateDate 2024:05:09 10:00:00"
+        date(2024, 5, 1), "DateTimeOriginal 2024:05:01 10:00:00"
     )
 
 
@@ -52,7 +52,7 @@ def test_photo_prefers_create_date() -> None:
     "empty", ["", "0000:00:00 00:00:00", "0000:00:00", "    :  :     :  :  "]
 )
 def test_empty_date_falls_back_to_next_tag(empty: str) -> None:
-    metadata = {"CreateDate": empty, "DateTimeOriginal": "2024:05:01 10:00:00"}
+    metadata = {"DateTimeOriginal": empty, "CreateDate": "2024:05:01 10:00:00"}
 
     taken = find_date_taken(metadata, is_video=False)
 

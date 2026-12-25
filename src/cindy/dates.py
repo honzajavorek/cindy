@@ -4,7 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, tzinfo
 
-PHOTO_TAGS = ("CreateDate", "DateTimeOriginal")
+# CreateDate is when the photo was digitized, which is much later for scans
+PHOTO_TAGS = ("DateTimeOriginal", "CreateDate")
 
 VIDEO_TAGS = ("CreationDate", "CreateDate", "DateTimeOriginal")
 

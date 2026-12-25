@@ -27,6 +27,7 @@ It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2
 -   Directories, links, hidden files, files that aren't photos or videos, and photos without a date stay where they are.
 -   If any file is damaged according to exiftool, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
     Exiftool can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
+-   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 
 ## Development
