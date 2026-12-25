@@ -17,8 +17,9 @@ from cindy.plan import Move, Problem, plan_moves
 def main(images_dir: Path) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Screenshots go to a directory of their own. Works in the current directory by
-    default. If there's a problem with any of the files, nothing is moved.
+    Screenshots, audio and other files go to directories of their own. Works in the
+    current directory by default. If there's a problem with any of the files, nothing
+    is moved.
     """
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir}")

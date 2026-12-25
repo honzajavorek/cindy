@@ -123,13 +123,43 @@ def test_repeated_run_adds_to_sorted_photos(
     assert tree(tmp_path) == {"2024-05-01/a.jpg", "2024-05-01/b.jpg"}
 
 
-def test_leaves_other_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
+def test_separates_audio_and_other_files(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "song.mp3").write_bytes(b"ID3\x03\x00\x00\x00\x00\x00\x00" + bytes(64))
+    (tmp_path / "notes.txt").write_text("hello")
+    (tmp_path / "blob.bin").write_bytes(bytes([0, 1, 2, 3]) * 100)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "2024-05-01/a.jpg",
+        "audio/song.mp3",
+        "files/notes.txt",
+        "files/blob.bin",
+    }
+
+
+@pytest.mark.parametrize("name", ["files", "audio"])
+def test_file_named_as_directory_for_others(
+    name: str, tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "song.mp3").write_bytes(b"ID3\x03\x00\x00\x00\x00\x00\x00" + bytes(64))
+    (tmp_path / name).write_text("hello")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert f"{tmp_path / name} is not a directory" in result.output
+    assert tree(tmp_path) == {"a.jpg", "song.mp3", name}
+
+
+def test_leaves_some_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
     (tmp_path / "album").mkdir()
     (tmp_path / "empty").mkdir()
     make_photo("album/a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo("undated.jpg")
-    (tmp_path / "notes.txt").write_text("hello")
-    (tmp_path / "blob.bin").write_bytes(bytes([0, 1, 2, 3]) * 100)
     (tmp_path / ".localized").touch()
     (tmp_path / "link.jpg").symlink_to("album/a.jpg")
     before = tree(tmp_path)
@@ -142,8 +172,6 @@ def test_leaves_other_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None
         "album": "not a file",
         "empty": "not a file",
         "undated.jpg": "no date taken",
-        "notes.txt": "not a photo or video",
-        "blob.bin": "not a photo or video",
         ".localized": "hidden",
         "link.jpg": "a link",
     }.items():

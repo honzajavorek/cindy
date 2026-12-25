@@ -91,23 +91,48 @@ def test_damaged_screenshot_is_a_failure() -> None:
     )
 
 
-def test_skips_files_that_should_stay() -> None:
-    plan = plan_moves(
-        {
-            Path("notes.txt"): {"MIMEType": "text/plain", "Warning": "Truncated file"},
-            Path("blob.bin"): {"Error": "Unknown file type"},
-            Path("undated.jpg"): {"MIMEType": "image/jpeg"},
-        }
+@pytest.mark.parametrize(
+    ("name", "metadata", "directory", "reason"),
+    [
+        ("a.mp3", {"MIMEType": "audio/mpeg"}, "audio", "MIMEType audio/mpeg"),
+        (
+            "dated.m4a",
+            {"MIMEType": "audio/mp4", "CreateDate": "2024:05:01 10:00:00"},
+            "audio",
+            "MIMEType audio/mp4",
+        ),
+        (
+            "notes.txt",
+            {"MIMEType": "text/plain", "Warning": "Truncated file"},
+            "files",
+            "MIMEType text/plain",
+        ),
+        (
+            "Screenshot 2026-11-30 at 10-02-59.pdf",
+            {"MIMEType": "application/pdf"},
+            "files",
+            "MIMEType application/pdf",
+        ),
+        ("a.dmg", {"Error": "Unknown file type"}, "files", "unknown file type"),
+    ],
+)
+def test_other_files_move_to_directory_named_by_kind(
+    name: str, metadata: dict[str, str], directory: str, reason: str
+) -> None:
+    path = Path("photos") / name
+
+    assert plan_moves({path: metadata}) == Plan(
+        moves=(Move(path, Path("photos") / directory / name, reason),),
+        skipped=(),
+        failures=(),
     )
 
+
+def test_skips_photos_without_date() -> None:
+    plan = plan_moves({Path("undated.jpg"): {"MIMEType": "image/jpeg"}})
+
     assert plan == Plan(
-        moves=(),
-        skipped=(
-            Problem(Path("notes.txt"), "not a photo or video"),
-            Problem(Path("blob.bin"), "not a photo or video"),
-            Problem(Path("undated.jpg"), "no date taken"),
-        ),
-        failures=(),
+        moves=(), skipped=(Problem(Path("undated.jpg"), "no date taken"),), failures=()
     )
 
 

@@ -24,8 +24,9 @@ $ cindy ~/Pictures/unsorted
 Without an argument, Cindy sorts the current directory.
 It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2024-05-01/x.jpg`.
 Screenshots go to `screenshots` instead, even if they have a date.
+Audio goes to `audio`, and everything that isn't a photo, video or audio goes to `files`.
 
--   Directories, links, hidden files, files that aren't photos or videos, and photos without a date (except screenshots) stay where they are.
+-   Directories, links, hidden files, and photos or videos without a date (except screenshots) stay where they are.
 -   If any file is damaged according to exiftool, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
     Exiftool can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by a name browsers give them, e.g. `Screenshot 2026-11-30 at 10-02-59.png`. Screen recordings are sorted as any other video.

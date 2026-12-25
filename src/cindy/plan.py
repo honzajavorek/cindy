@@ -9,6 +9,8 @@ from pathlib import Path
 from cindy.dates import find_date_taken
 
 SCREENSHOTS_DIR = "screenshots"
+AUDIO_DIR = "audio"
+FILES_DIR = "files"
 
 # Browsers name screenshots like this, but don't mark them in metadata
 SCREENSHOT_NAME = re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b")
@@ -54,15 +56,19 @@ def plan_moves(
     for path, metadata in files.items():
         error = metadata.get("Error")
         if error == "Unknown file type":
-            skipped.append(Problem(path, "not a photo or video"))
+            target = path.parent / FILES_DIR / path.name
+            moves.append(Move(path, target, "unknown file type"))
             continue
         if error:
             failures.append(Problem(path, error))
             continue
 
-        kind = metadata["MIMEType"].partition("/")[0]
+        mime_type = metadata["MIMEType"]
+        kind = mime_type.partition("/")[0]
         if kind not in {"image", "video"}:
-            skipped.append(Problem(path, "not a photo or video"))
+            directory = AUDIO_DIR if kind == "audio" else FILES_DIR
+            target = path.parent / directory / path.name
+            moves.append(Move(path, target, f"MIMEType {mime_type}"))
             continue
 
         # Only damage is reported as a warning, see exiftool.py
