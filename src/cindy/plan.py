@@ -9,7 +9,11 @@ from cindy.dates import find_date_taken
 
 # How warnings of exiftool start if the file is incomplete. Other warnings are common
 # in healthy files
-DAMAGE_WARNINGS = ("JPEG format error", "Truncated ")
+DAMAGE_WARNINGS = (
+    "JPEG format error",
+    "Truncated ",
+    "Unknown trailer with truncated 'mdat'",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +67,11 @@ def plan_moves(
             skipped.append(Problem(path, "not a photo or video"))
             continue
 
+        warning = metadata.get("Warning", "")
+        if warning.startswith(DAMAGE_WARNINGS):
+            failures.append(Problem(path, warning))
+            continue
+
         try:
             taken = find_date_taken(
                 metadata, is_video=kind == "video", timezone=timezone
@@ -71,12 +80,8 @@ def plan_moves(
             failures.append(Problem(path, str(e)))
             continue
         if taken is None:
-            warning = metadata.get("Warning", "")
-            if warning.startswith(DAMAGE_WARNINGS):
-                failures.append(Problem(path, warning))
-            else:
-                reason = f"no date taken ({warning})" if warning else "no date taken"
-                skipped.append(Problem(path, reason))
+            reason = f"no date taken ({warning})" if warning else "no date taken"
+            skipped.append(Problem(path, reason))
             continue
 
         target = path.parent / taken.day.isoformat() / path.name

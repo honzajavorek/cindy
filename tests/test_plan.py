@@ -66,7 +66,7 @@ def test_reports_every_failure() -> None:
     assert [move.source for move in plan.moves] == [Path("good.jpg")]
 
 
-def test_undated_file_with_warning() -> None:
+def test_only_some_warnings_mean_damage() -> None:
     plan = plan_moves(
         {
             Path("cut.jpg"): {
@@ -75,8 +75,14 @@ def test_undated_file_with_warning() -> None:
             },
             Path("cut.mov"): {
                 "MIMEType": "video/quicktime",
+                "CreateDate": "2024:05:01 10:00:00",
                 "Warning": "Truncated 'mdat' data at offset 0x1c",
             },
+            Path("cut.mp4"): {
+                "MIMEType": "video/mp4",
+                "Warning": "Unknown trailer with truncated 'mdat' data at offset 0x5bb",
+            },
+            Path("dated.jpg"): PHOTO | {"Warning": "[minor] Unrecognized MakerNotes"},
             Path("healthy.jpg"): {
                 "MIMEType": "image/jpeg",
                 "Warning": "IPTCDigest is not current. XMP may be out of sync",
@@ -84,16 +90,16 @@ def test_undated_file_with_warning() -> None:
         }
     )
 
-    assert plan == Plan(
-        moves=(),
-        skipped=(
-            Problem(
-                Path("healthy.jpg"),
-                "no date taken (IPTCDigest is not current. XMP may be out of sync)",
-            ),
-        ),
-        failures=(
-            Problem(Path("cut.jpg"), "JPEG format error"),
-            Problem(Path("cut.mov"), "Truncated 'mdat' data at offset 0x1c"),
+    assert [move.source for move in plan.moves] == [Path("dated.jpg")]
+    assert plan.skipped == (
+        Problem(
+            Path("healthy.jpg"),
+            "no date taken (IPTCDigest is not current. XMP may be out of sync)",
         ),
     )
+    assert [failure.path for failure in plan.failures] == [
+        Path("cut.jpg"),
+        Path("cut.mov"),
+        Path("cut.mp4"),
+    ]
+    assert plan.failures[0].reason == "JPEG format error"

@@ -1,5 +1,6 @@
 """Runs the whole program with real exiftool on temporary directories"""
 
+import struct
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -188,9 +189,7 @@ def test_broken_link_in_place_of_target(
     assert path.is_symlink()
 
 
-def test_says_how_far_it_got_if_moving_fails(
-    tmp_path: Path, make_photo: MakePhoto
-) -> None:
+def test_first_move_fails(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     tmp_path.chmod(0o555)
     try:
@@ -201,6 +200,43 @@ def test_says_how_far_it_got_if_moving_fails(
     assert result.exit_code == 1
     assert "Moved 0 of 1 files" in result.output
     assert tree(tmp_path) == {"a.jpg"}
+
+
+def test_says_how_far_it_got_if_moving_fails(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    rename = Path.rename
+
+    def rename_or_fail(source: Path, target: Path) -> Path:
+        if source.name == "b.jpg":
+            raise OSError("Disk unplugged")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", rename_or_fail)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Disk unplugged. Moved 1 of 2 files" in result.output
+    assert tree(tmp_path) == {"2024-05-01/a.jpg", "b.jpg"}
+
+
+def test_moves_nothing_if_a_dated_video_is_cut_off(
+    tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    video = make_video("cut.mov", datetime(2024, 5, 1, 10, 0, tzinfo=UTC))
+    with video.open("ab") as file:
+        # Says it's 1000 bytes long, but ends much earlier
+        file.write(struct.pack(">I4s", 1000, b"mdat") + bytes(8))
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "runcated 'mdat' data" in result.output
+    assert tree(tmp_path) == {"a.jpg", "cut.mov"}
 
 
 def test_moves_nothing_if_any_file_is_bad(
