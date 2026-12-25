@@ -25,6 +25,7 @@ Without an argument, Cindy sorts the current directory.
 It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2024-05-01/x.jpg`.
 Screenshots go to `screenshots` instead, even if they have a date.
 Audio goes to `audio`, and everything that isn't a photo, video or audio goes to `files`.
+That includes a few rare formats exiftool doesn't recognize as media, e.g. MIDI.
 
 -   Directories, links, hidden files, and photos or videos without a date (except screenshots) stay where they are.
 -   If any file is damaged according to exiftool, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.

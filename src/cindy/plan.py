@@ -56,8 +56,7 @@ def plan_moves(
     for path, metadata in files.items():
         error = metadata.get("Error")
         if error == "Unknown file type":
-            target = path.parent / FILES_DIR / path.name
-            moves.append(Move(path, target, "unknown file type"))
+            moves.append(move_into(FILES_DIR, path, "unknown file type"))
             continue
         if error:
             failures.append(Problem(path, error))
@@ -67,8 +66,7 @@ def plan_moves(
         kind = mime_type.partition("/")[0]
         if kind not in {"image", "video"}:
             directory = AUDIO_DIR if kind == "audio" else FILES_DIR
-            target = path.parent / directory / path.name
-            moves.append(Move(path, target, f"MIMEType {mime_type}"))
+            moves.append(move_into(directory, path, f"MIMEType {mime_type}"))
             continue
 
         # Only damage is reported as a warning, see exiftool.py
@@ -80,8 +78,7 @@ def plan_moves(
         if kind == "image":
             reason = find_screenshot_reason(path.name, metadata)
             if reason:
-                target = path.parent / SCREENSHOTS_DIR / path.name
-                moves.append(Move(path, target, reason))
+                moves.append(move_into(SCREENSHOTS_DIR, path, reason))
                 continue
 
         try:
@@ -95,10 +92,14 @@ def plan_moves(
             skipped.append(Problem(path, "no date taken"))
             continue
 
-        target = path.parent / taken.day.isoformat() / path.name
-        moves.append(Move(path, target, taken.origin))
+        moves.append(move_into(taken.day.isoformat(), path, taken.origin))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
+
+
+def move_into(directory: str, path: Path, reason: str) -> Move:
+    """Move the file to a directory next to it, keeping its name"""
+    return Move(path, path.parent / directory / path.name, reason)
 
 
 def find_screenshot_reason(name: str, metadata: Mapping[str, str]) -> str | None:
