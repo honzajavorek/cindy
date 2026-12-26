@@ -9,6 +9,7 @@ import click
 from cindy.exiftool import read_metadata
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
+from cindy.quarantine import read_apps
 from cindy.touchid import NotConfirmedError, confirm
 
 
@@ -36,7 +37,10 @@ def main(images_dir: Path, *, force: bool) -> None:
 
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir.resolve()}")
-    plan = plan_moves(read_metadata(files))
+    metadata = read_metadata(files)
+    # Skipped are undated files, and only for those the app which saved them matters
+    apps = read_apps([skip.path for skip in plan_moves(metadata).skipped])
+    plan = plan_moves(metadata, apps=apps)
 
     for skip in (*skipped, *plan.skipped):
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")

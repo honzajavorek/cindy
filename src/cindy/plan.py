@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
-from cindy.dates import find_date_taken
+from cindy.dates import find_date_taken, parse_datetime
 
 SCREENSHOTS_DIR = "screenshots"
 RECORDINGS_DIR = "recordings"
@@ -60,6 +60,9 @@ SCREEN_RECORDING_NAME = re.compile(
 DOWNLOADED_VIDEO_NAME = re.compile(r"Video by ")
 DOWNLOADED_VIDEO_ID = re.compile(r"\[(?:[A-Za-z0-9_-]{11}|[0-9]+)\]$")
 
+# As macOS notes them, when they save a file
+CHAT_APPS = frozenset({"Signal", "Telegram"})
+
 # Files saved from chat apps, named by when they were sent or saved
 CHAT_NAMES = (
     # Telegram
@@ -103,9 +106,16 @@ class Plan:
 
 
 def plan_moves(
-    files: Mapping[Path, Mapping[str, str]], *, timezone: tzinfo | None = None
+    files: Mapping[Path, Mapping[str, str]],
+    *,
+    apps: Mapping[Path, str] | None = None,
+    timezone: tzinfo | None = None,
 ) -> Plan:
-    """Plan where to move files, based on their metadata"""
+    """Plan where to move files, based on their metadata
+
+    Apps are names of the apps which saved the files, where known.
+    """
+    apps = apps or {}
     moves: list[Move] = []
     skipped: list[Problem] = []
     failures: list[Problem] = []
@@ -142,7 +152,7 @@ def plan_moves(
             move = (
                 move_into(taken.day.isoformat(), path, taken.origin)
                 if taken
-                else move_undated(path, kind)
+                else move_undated(path, kind, metadata, apps.get(path))
             )
         except ValueError as e:
             failures.append(Problem(path, str(e)))
@@ -166,14 +176,26 @@ def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | N
     return None
 
 
-def move_undated(path: Path, kind: str) -> Move | None:
+def move_undated(
+    path: Path, kind: str, metadata: Mapping[str, str], app: str | None
+) -> Move | None:
     """Move a meme or a file from a chat app, which have no date taken"""
     if kind == "video" and is_meme_name(path):
         return move_into(MEMES_DIR, path, "the file name")
     day = find_chat_day(path)
     if day:
-        return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
+        return move_into_chats(day, path, "the file name")
+    if app in CHAT_APPS:
+        # Roughly when the file was sent or saved
+        modified = metadata["FileModifyDate"]
+        reason = f"FileModifyDate {modified} of a file saved by {app}"
+        return move_into_chats(parse_datetime(modified).date(), path, reason)
     return None
+
+
+def move_into_chats(day: date, path: Path, reason: str) -> Move:
+    """Move the file to the directory of chats from the day"""
+    return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, reason)
 
 
 def find_chat_day(path: Path) -> date | None:

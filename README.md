@@ -44,7 +44,7 @@ What to expect:
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2026-11-30 at 10-02-59.png`.
 -   Screen recordings, e.g. `Screen Recording 2026-11-23 at 14.52.29.mov`, go to `recordings`, dated or not.
 -   Undated videos downloaded by yt-dlp go to `memes`: names starting with `Video by `, or ending with an ID in brackets, e.g. `Clip [aB3dE6gH9jK].mp4` or `Clip [1000000000000001].mp4`.
--   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2026-07-31/signal-2026-07-31-204113.jpeg`. Recognized are the names of Telegram (`photo_2026-03-13 20.50.57`), Signal (`signal-2026-07-31-204113`) and WhatsApp (`WhatsApp Image 2026-03-30 at 20.19.34`). It's roughly when the file was sent or saved, not when the photo was taken.
+-   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2026-07-31/signal-2026-07-31-204113.jpeg`. Recognized are the names of Telegram (`photo_2026-03-13 20.50.57`), Signal (`signal-2026-07-31-204113`) and WhatsApp (`WhatsApp Image 2026-03-30 at 20.19.34`). Files named otherwise, e.g. `IMG_1234.jpg`, go by the date they were modified if macOS noted that Signal or Telegram saved them. Where there's no `xattr`, e.g. on Linux, only names count. Either date is roughly when the file was sent or saved, not when the photo was taken.
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 

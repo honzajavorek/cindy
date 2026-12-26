@@ -1,6 +1,10 @@
 """Runs the whole program with real exiftool on temporary directories"""
 
+import os
+import shutil
 import struct
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -11,7 +15,7 @@ from click import ClickException
 from click.testing import CliRunner, Result
 from conftest import JPEG, MakePhoto, MakeVideo
 
-from cindy import __main__, touchid
+from cindy import __main__, quarantine, touchid
 from cindy.__main__ import check_place, main
 from cindy.places import ALLOWED_DIRS
 
@@ -213,6 +217,49 @@ def test_sorts_chats_into_nested_directories(
     assert f"Moving {CHAT} to chats/2026-07-31/{CHAT}, using the file name" in (
         result.output
     )
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not shutil.which("xattr"), reason="needs macOS"
+)
+def test_sorts_files_saved_by_chat_apps(
+    tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
+) -> None:
+    signal = make_photo("IMG_1234.jpg")
+    telegram = make_video("IMG_1235.mov", datetime(1904, 1, 1, tzinfo=UTC))
+    browser = make_photo("IMG_1236.jpg")
+    modified = datetime(2026, 7, 31, 12).astimezone().timestamp()
+    for path, app in (signal, "Signal"), (telegram, "Telegram"), (browser, "Firefox"):
+        value = f"0081;6a6d0a1c;{app};"
+        subprocess.run(  # noqa: S603
+            ["xattr", "-w", "com.apple.quarantine", value, str(path)],  # noqa: S607
+            check=True,
+        )
+        os.utime(path, (modified, modified))
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "chats/2026-07-31/IMG_1234.jpg",
+        "chats/2026-07-31/IMG_1235.mov",
+        "IMG_1236.jpg",
+    }
+    assert "Skipping IMG_1236.jpg: no date taken\n" in result.output
+    assert "of a file saved by Signal" in result.output
+
+
+def test_moves_nothing_if_apps_cannot_be_read(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("undated.jpg")
+    monkeypatch.setattr(quarantine, "COMMAND", ("sh", "-c", "echo Broken >&2"))
+
+    result = run(str(tmp_path))
+
+    assert isinstance(result.exception, RuntimeError)
+    assert tree(tmp_path) == {"a.jpg", "undated.jpg"}
 
 
 @pytest.mark.parametrize("blocker", ["chats", "chats/2026-07-31"])

@@ -18,6 +18,7 @@ TAGS = (
     "CreateDate",
     "DateTimeOriginal",
     "UserComment",
+    "FileModifyDate",
 )
 
 # Healthy files often have harmless warnings. Exiftool returns only the first warning

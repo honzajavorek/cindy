@@ -396,3 +396,75 @@ def test_chat_name_with_impossible_date_is_a_problem(name: str) -> None:
         skipped=(),
         failures=(Problem(path, "impossible date in the file name"),),
     )
+
+
+@pytest.mark.parametrize("mime_type", ["image/jpeg", "video/mp4"])
+@pytest.mark.parametrize("app", ["Signal", "Telegram"])
+def test_undated_file_saved_by_chat_app_moves_to_chats(
+    mime_type: str, app: str
+) -> None:
+    path = Path("photos/IMG_1234.jpg")
+    modified = "2026:07:31 00:30:00+02:00"
+    metadata = {"MIMEType": mime_type, "FileModifyDate": modified}
+
+    assert plan_moves({path: metadata}, apps={path: app}) == Plan(
+        moves=(
+            Move(
+                path,
+                Path("photos/chats/2026-07-31/IMG_1234.jpg"),
+                f"FileModifyDate {modified} of a file saved by {app}",
+            ),
+        ),
+        skipped=(),
+        failures=(),
+    )
+
+
+@pytest.mark.parametrize("app", ["Firefox", "sharingd", "signal", "Telegram Lite", ""])
+def test_undated_file_saved_by_other_app_is_skipped(app: str) -> None:
+    path = Path("IMG_1234.jpg")
+    metadata = {
+        "MIMEType": "image/jpeg",
+        "FileModifyDate": "2026:07:31 10:00:00+02:00",
+    }
+
+    plan = plan_moves({path: metadata}, apps={path: app})
+
+    assert plan == Plan((), (Problem(path, "no date taken"),), ())
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata", "target"),
+    [
+        ("IMG_1.jpg", PHOTO, "2024-05-01/IMG_1.jpg"),
+        (
+            "signal-2026-03-13-204113.jpg",
+            {"MIMEType": "image/jpeg"},
+            "chats/2026-03-13/signal-2026-03-13-204113.jpg",
+        ),
+        ("Video by x.mp4", {"MIMEType": "video/mp4"}, "memes/Video by x.mp4"),
+        (
+            "IMG_1.png",
+            {"MIMEType": "image/png", "UserComment": "Screenshot"},
+            "screenshots/IMG_1.png",
+        ),
+    ],
+)
+def test_app_is_the_last_resort(
+    name: str, metadata: dict[str, str], target: str
+) -> None:
+    path = Path(name)
+    metadata = metadata | {"FileModifyDate": "2026:07:31 10:00:00+02:00"}
+
+    plan = plan_moves({path: metadata}, apps={path: "Signal"})
+
+    assert [move.target for move in plan.moves] == [Path(target)]
+
+
+def test_chat_file_with_bad_date_modified_is_a_problem() -> None:
+    path = Path("IMG_1.jpg")
+    metadata = {"MIMEType": "image/jpeg", "FileModifyDate": "yesterday"}
+
+    plan = plan_moves({path: metadata}, apps={path: "Signal"})
+
+    assert plan.failures == (Problem(path, "Could not parse date 'yesterday'"),)
