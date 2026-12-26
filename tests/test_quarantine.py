@@ -10,9 +10,9 @@ from cindy import quarantine
 from cindy.quarantine import parse_output, read_apps
 
 # Real values, as written by apps
-SIGNAL = "0083;6a6d0a1c;Signal;"
-TELEGRAM = "0081;69b4699a;Telegram;4AF3A8C2-0D0B-4B52-9D0E-6F1B7B1C2E11"
-FIREFOX = "0181;69b4699a;Firefox;94001327-449b-4f46-a5d2-41eb2d5d07b5"
+SIGNAL = "0083;68cb0f21;Signal;"
+TELEGRAM = "0081;67a5d3b8;Telegram;00000000-1111-2222-3333-444444444444"
+FIREFOX = "0181;67a5d3b8;Firefox;55555555-6666-7777-8888-999999999999"
 
 
 def missing(name: str) -> str:
@@ -25,7 +25,7 @@ def test_parse_output() -> None:
         f"a.jpg: {SIGNAL}\n"
         f"b: c.jpg: {TELEGRAM}\n"
         f"new\nline.jpg: {FIREFOX}\n"
-        "d.jpg: 0082;6a6d0a1c;QuickTime\\x20Player;\n"
+        "d.jpg: 0082;68cb0f21;QuickTime\\x20Player;\n"
     )
     stderr = missing("none.jpg") + missing("last.jpg")
 
@@ -42,9 +42,9 @@ def test_parse_output() -> None:
     [
         "a.jpg: \n",
         "a.jpg: Signal\n",
-        "a.jpg: 0083;6a6d0a1c;Signal\n",
-        "a.jpg: 0083;6a6d0a1c;Signal;;\n",
-        "a.jpg: 0083;6a6d0a1c;Si\ngnal;\n",
+        "a.jpg: 0083;68cb0f21;Signal\n",
+        "a.jpg: 0083;68cb0f21;Signal;;\n",
+        "a.jpg: 0083;68cb0f21;Si\ngnal;\n",
         f"a.jpg: {SIGNAL}",
         f"a.jpg: {SIGNAL}\nb.jpg: {SIGNAL}\n",
     ],

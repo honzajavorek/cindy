@@ -41,14 +41,14 @@ def test_video_date_is_converted_to_time_zone() -> None:
             {"UserComment": "Screenshot", "DateTimeOriginal": "2024:05:01 10:00:00"},
             "UserComment Screenshot",
         ),
-        ("Screenshot 2026-11-30 at 10-02-59 Discord.png", {}, "the file name"),
-        ("Screenshot 2026-11-30 at 10-02-59.png", {}, "the file name"),
-        ("Screenshot 2026-06-22 at 14.51.12.png", {}, "the file name"),
-        ("Screenshot_20260616-202658_Mull.jpg", {}, "the file name"),
-        ("Townscaper 2026-11-22 18-42-40.png", {}, "the file name"),
-        ("Screenshot_20260616-202658_Mull_1.webp", {}, "the file name"),
-        ("Screenshot 2026-03-13 at 9.50.43.png", {}, "the file name"),
-        ("Screenshot 2026-03-13 at 0.04.11.png", {}, "the file name"),
+        ("Screenshot 2025-02-11 at 16-43-08 Example.png", {}, "the file name"),
+        ("Screenshot 2025-02-11 at 16-43-08.png", {}, "the file name"),
+        ("Screenshot 2025-08-05 at 17.23.46.png", {}, "the file name"),
+        ("Screenshot_20250924-113407_Mull.jpg", {}, "the file name"),
+        ("Townscaper 2025-04-19 07-15-33.png", {}, "the file name"),
+        ("Screenshot_20250924-113407_Mull_1.webp", {}, "the file name"),
+        ("Screenshot 2025-01-17 at 8.12.35.png", {}, "the file name"),
+        ("Screenshot 2025-01-17 at 0.37.52.png", {}, "the file name"),
     ],
 )
 def test_screenshot_moves_to_its_own_directory(
@@ -70,17 +70,17 @@ def test_screenshot_moves_to_its_own_directory(
     [
         ("a.jpg", {"UserComment": "Screenshot of my cat"}),
         ("Screenshot of my cat.jpg", {}),
-        ("My Screenshot 2026-11-30 at 10-02-59.jpg", {}),
-        ("Screenshot 2026-06-22 at 14.51.jpg", {}),
-        ("Screenshot_20260616-202658.jpg", {}),
-        ("Screenshot_20260616-202658_Mull_copy.jpg", {}),
-        ("Townscaper 2026-11-22 18-42-40.mov", {"MIMEType": "video/quicktime"}),
+        ("My Screenshot 2025-02-11 at 16-43-08.jpg", {}),
+        ("Screenshot 2025-08-05 at 17.23.jpg", {}),
+        ("Screenshot_20250924-113407.jpg", {}),
+        ("Screenshot_20250924-113407_Mull_copy.jpg", {}),
+        ("Townscaper 2025-04-19 07-15-33.mov", {"MIMEType": "video/quicktime"}),
         (
-            "Screenshot 2026-11-30 at 10-02-59.mov",
+            "Screenshot 2025-02-11 at 16-43-08.mov",
             {"MIMEType": "video/quicktime", "UserComment": "Screenshot"},
         ),
         (
-            "Screenshot 2026-06-22 at 14.51.12.mov",
+            "Screenshot 2025-08-05 at 17.23.46.mov",
             {"MIMEType": "video/quicktime"},
         ),
     ],
@@ -99,7 +99,7 @@ def test_similar_files_are_not_screenshots(name: str, metadata: dict[str, str]) 
     ],
 )
 def test_screen_recording_moves_to_recordings(metadata: dict[str, str]) -> None:
-    name = "Screen Recording 2026-11-23 at 14.52.29.mov"
+    name = "Screen Recording 2025-05-08 at 11.06.17.mov"
     path = Path("photos") / name
 
     assert plan_moves({path: metadata}) == Plan(
@@ -118,12 +118,12 @@ def test_screen_recording_moves_to_recordings(metadata: dict[str, str]) -> None:
             None,
         ),
         (
-            "Screen Recording 2026-11-23 at 14.52.mov",
+            "Screen Recording 2025-05-08 at 11.06.mov",
             {"MIMEType": "video/quicktime", "CreationDate": "2024:05:01 10:00:00"},
             "2024-05-01",
         ),
         (
-            "Screen Recording 2026-11-23 at 14.52.29.jpg",
+            "Screen Recording 2025-05-08 at 11.06.17.jpg",
             {"MIMEType": "image/jpeg", "CreateDate": "2024:05:01 10:00:00"},
             "2024-05-01",
         ),
@@ -282,7 +282,7 @@ def test_damaged_file_moves_to_its_own_directory(
             "MIMEType application/pdf",
         ),
         (
-            "Screenshot 2026-11-30 at 10-02-59.pdf",
+            "Screenshot 2025-02-11 at 16-43-08.pdf",
             {"MIMEType": "application/pdf"},
             "pdfs",
             "MIMEType application/pdf",
@@ -332,10 +332,10 @@ def test_reports_every_failure() -> None:
 @pytest.mark.parametrize(
     ("name", "day"),
     [
-        ("photo_2026-03-13 20.50.57.jpeg", "2026-03-13"),
-        ("photo_2026-03-29 19.25.55 (1).jpeg", "2026-03-29"),
-        ("signal-2026-07-31-204113.jpeg", "2026-07-31"),
-        ("WhatsApp Image 2026-03-30 at 20.19.34.jpeg", "2026-03-30"),
+        ("photo_2025-02-07 09.31.14.jpeg", "2025-02-07"),
+        ("photo_2025-06-12 07.48.03 (1).jpeg", "2025-06-12"),
+        ("signal-2025-09-18-071526.jpeg", "2025-09-18"),
+        ("WhatsApp Image 2025-11-04 at 12.36.48.jpeg", "2025-11-04"),
     ],
 )
 def test_undated_chat_file_moves_to_chats(mime_type: str, name: str, day: str) -> None:
@@ -349,7 +349,7 @@ def test_undated_chat_file_moves_to_chats(mime_type: str, name: str, day: str) -
 
 
 def test_dated_chat_file_moves_to_its_date() -> None:
-    name = "signal-2026-07-31-204113.jpeg"
+    name = "signal-2025-09-18-071526.jpeg"
 
     plan = plan_moves({Path(name): PHOTO})
 
@@ -359,15 +359,15 @@ def test_dated_chat_file_moves_to_its_date() -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "photo_2026-03-13.jpeg",
-        "photo_2026-03-13 20.50.jpeg",
-        "photo_2026-3-13 20.50.57.jpeg",
-        "photo_2026-03-13 20.50.57 edited.jpeg",
-        "my photo_2026-03-13 20.50.57.jpeg",
-        "signal-2026-07-31-2041.jpeg",
-        "signal-2026-07-31-204113-edited.jpeg",
-        "WhatsApp Image 2026-03-30.jpeg",
-        "WhatsApp Image 2026-03-30 at 20.19.jpeg",
+        "photo_2025-02-07.jpeg",
+        "photo_2025-02-07 09.31.jpeg",
+        "photo_2025-2-07 09.31.14.jpeg",
+        "photo_2025-02-07 09.31.14 edited.jpeg",
+        "my photo_2025-02-07 09.31.14.jpeg",
+        "signal-2025-09-18-0715.jpeg",
+        "signal-2025-09-18-071526-edited.jpeg",
+        "WhatsApp Image 2025-11-04.jpeg",
+        "WhatsApp Image 2025-11-04 at 12.36.jpeg",
     ],
 )
 def test_similar_undated_files_are_not_chats(name: str) -> None:
@@ -381,9 +381,9 @@ def test_similar_undated_files_are_not_chats(name: str) -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "photo_2026-02-30 20.50.57.jpeg",
-        "signal-2026-13-31-204113.jpeg",
-        "WhatsApp Image 2026-03-30 at 25.19.34.jpeg",
+        "photo_2025-02-30 09.31.14.jpeg",
+        "signal-2025-13-31-071526.jpeg",
+        "WhatsApp Image 2025-11-04 at 25.36.48.jpeg",
     ],
 )
 def test_chat_name_with_impossible_date_is_a_problem(name: str) -> None:
@@ -404,14 +404,14 @@ def test_undated_file_saved_by_chat_app_moves_to_chats(
     mime_type: str, app: str
 ) -> None:
     path = Path("photos/IMG_1234.jpg")
-    modified = "2026:07:31 00:30:00+02:00"
+    modified = "2025:09:18 00:30:00+02:00"
     metadata = {"MIMEType": mime_type, "FileModifyDate": modified}
 
     assert plan_moves({path: metadata}, apps={path: app}) == Plan(
         moves=(
             Move(
                 path,
-                Path("photos/chats/2026-07-31/IMG_1234.jpg"),
+                Path("photos/chats/2025-09-18/IMG_1234.jpg"),
                 f"FileModifyDate {modified} of a file saved by {app}",
             ),
         ),
@@ -425,7 +425,7 @@ def test_undated_file_saved_by_other_app_is_skipped(app: str) -> None:
     path = Path("IMG_1234.jpg")
     metadata = {
         "MIMEType": "image/jpeg",
-        "FileModifyDate": "2026:07:31 10:00:00+02:00",
+        "FileModifyDate": "2025:09:18 10:00:00+02:00",
     }
 
     plan = plan_moves({path: metadata}, apps={path: app})
@@ -438,9 +438,9 @@ def test_undated_file_saved_by_other_app_is_skipped(app: str) -> None:
     [
         ("IMG_1.jpg", PHOTO, "2024-05-01/IMG_1.jpg"),
         (
-            "signal-2026-03-13-204113.jpg",
+            "signal-2025-02-07-071526.jpg",
             {"MIMEType": "image/jpeg"},
-            "chats/2026-03-13/signal-2026-03-13-204113.jpg",
+            "chats/2025-02-07/signal-2025-02-07-071526.jpg",
         ),
         ("Video by x.mp4", {"MIMEType": "video/mp4"}, "memes/Video by x.mp4"),
         (
@@ -454,7 +454,7 @@ def test_app_is_the_last_resort(
     name: str, metadata: dict[str, str], target: str
 ) -> None:
     path = Path(name)
-    metadata = metadata | {"FileModifyDate": "2026:07:31 10:00:00+02:00"}
+    metadata = metadata | {"FileModifyDate": "2025:09:18 10:00:00+02:00"}
 
     plan = plan_moves({path: metadata}, apps={path: "Signal"})
 

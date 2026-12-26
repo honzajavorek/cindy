@@ -11,14 +11,14 @@ The author needs to tidy up folders where phone photos are mixed with everything
 The first rule that matches wins. "Undated" means there's no date taken inside.
 
 1. **Screenshots** (images) go to `screenshots/`, dated or not. The mark in metadata and the browser name work as now. New are these names:
-   - macOS, for files which lost the mark: `Screenshot 2026-06-22 at 14.51.12`. The hour isn't padded: `Screenshot 2026-03-13 at 9.50.43`, `at 0.04.11`
-   - Mull on Android: `Screenshot_20260616-202658_Mull`, possibly numbered: `Screenshot_20260616-202658_Mull_1.webp`
-   - Townscaper: `Townscaper 2026-11-22 18-42-40`
-2. **Screen recordings** (videos), named like `Screen Recording 2026-11-23 at 14.52.29`, go to `recordings/`, dated or not. Until now, dated ones were sorted by date.
+   - macOS, for files which lost the mark: `Screenshot 2025-08-05 at 17.23.46`. The hour isn't padded: `Screenshot 2025-01-17 at 8.12.35`, `at 0.37.52`
+   - Mull on Android: `Screenshot_20250924-113407_Mull`, possibly numbered: `Screenshot_20250924-113407_Mull_1.webp`
+   - Townscaper: `Townscaper 2025-04-19 07-15-33`
+2. **Screen recordings** (videos), named like `Screen Recording 2025-05-08 at 11.06.17`, go to `recordings/`, dated or not. Until now, dated ones were sorted by date.
 3. **Dated** photos and videos go to `2026-05-01/`, as now.
 4. **Memes** (undated videos) go to `memes/`. These are videos downloaded by yt-dlp: the name starts with `Video by `, or ends with an ID in brackets, either 11 characters (`[aB3dE6gH9jK]`) or only digits.
-5. **Chats** (undated images and videos) go to `chats/2026-07-31/`:
-   - by the date in the name: `photo_2026-03-13 20.50.57`, `signal-2026-07-31-204113`, `WhatsApp Image 2026-03-30 at 20.19.34`
+5. **Chats** (undated images and videos) go to `chats/2025-09-18/`:
+   - by the date in the name: `photo_2025-02-07 09.31.14`, `signal-2025-09-18-071526`, `WhatsApp Image 2025-11-04 at 12.36.48`
    - otherwise, if macOS noted that Signal or Telegram saved the file, by the date it was modified
 6. The rest stays where it is.
 

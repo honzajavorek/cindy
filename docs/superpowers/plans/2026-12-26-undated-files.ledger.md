@@ -17,7 +17,7 @@ Setup: main fast-forwarded from 6f9f4e4 to detect (4d09601), docs only. Work on 
 | 5 | "dry run" | Ruling: the CLI has no dry run, so call list_files + read_metadata + plan_moves from a scratch script — adding an option is not in the spec — nothing moves either way |
 Ruling: an impossible date is a problem only where the date in the name is used (chats, Task 3) — the plan puts it there, screenshots and recordings ignore the date — if wrong, a file with a nonsense date gets moved to screenshots/recordings, still recoverable
 Task 1: cheap label was wrong — review rejected 91791ef (Mull suffix _1, one-digit hour in macOS names); redone by implementer
-Deferred (tell Honza): Screenshot_2026-04-08_at_13.18.21.png matches no rule, not in spec
+Deferred (tell Honza): Screenshot_2025-10-21_at_15.44.09.png matches no rule, not in spec
 Task 1: complete (commits 4d09601..21c16fb, review clean). Minor: --help in __main__.py doesn't mention recordings — add with Task 3
 Task 2: cheap label was wrong — review rejected f44757e (test can't catch match→search, --help outdated); fixed by implementer
 Task 2: complete (commits 21c16fb..553bf94, review clean)

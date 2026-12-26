@@ -8,7 +8,7 @@ Unsorted folders are mostly screenshots. They have no date taken, so Cindy skips
 
 ## What
 
-- An image is a screenshot if its `UserComment` is exactly `Screenshot` (macOS and iPhone write that), or if its name starts like `Screenshot 2026-11-30 at 10-02-59` (browsers write that, without the mark).
+- An image is a screenshot if its `UserComment` is exactly `Screenshot` (macOS and iPhone write that), or if its name starts like `Screenshot 2025-02-11 at 16-43-08` (browsers write that, without the mark).
 - Screenshots move to `screenshots/` next to them and keep their name, even if they have a date.
 - Damaged files, conflicts and everything else work as before. Any problem still means nothing is moved.
 

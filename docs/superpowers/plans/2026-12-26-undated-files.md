@@ -11,8 +11,8 @@ Each task starts with failing tests, updates the README where behavior changes, 
 ## 1. Screenshots and recordings by name
 **Implementer:** cheap
 
-- [x] `plan.py`: also recognize screenshot names from macOS (`Screenshot 2026-06-22 at 14.51.12`), Mull and Townscaper.
-- [x] Videos named `Screen Recording 2026-11-23 at 14.52.29` go to `recordings/`, dated or not.
+- [x] `plan.py`: also recognize screenshot names from macOS (`Screenshot 2025-08-05 at 17.23.46`), Mull and Townscaper.
+- [x] Videos named `Screen Recording 2025-05-08 at 11.06.17` go to `recordings/`, dated or not.
 - [x] Tests: every name above, plus similar names which must not match, e.g. `Screenshot of my cat.jpg`.
 
 ## 2. Memes by name
@@ -24,7 +24,7 @@ Each task starts with failing tests, updates the README where behavior changes, 
 ## 3. Chats by the date in the name
 **Implementer:** sonnet (nested directories, and never overwriting anything)
 
-- [x] Undated Telegram, Signal and WhatsApp names go to `chats/2026-07-31/`. An impossible date is a problem, so nothing moves.
+- [x] Undated Telegram, Signal and WhatsApp names go to `chats/2025-09-18/`. An impossible date is a problem, so nothing moves.
 - [x] `__main__.py`: create nested directories, and check both levels for conflicts before the first move.
 - [x] Tests: `chats` is a file, isn't writable, or already has a file of the same name. Nothing moves in any of these cases.
 

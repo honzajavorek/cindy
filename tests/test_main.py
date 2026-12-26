@@ -72,7 +72,7 @@ def test_sorts_photos_by_date(tmp_path: Path, make_photo: MakePhoto) -> None:
 def test_separates_screenshots(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo("marked.jpg", UserComment="Screenshot")
-    make_photo("Screenshot 2026-11-30 at 10-02-59 Discord.jpg")
+    make_photo("Screenshot 2025-02-11 at 16-43-08 Example.jpg")
 
     result = run(str(tmp_path))
 
@@ -80,7 +80,7 @@ def test_separates_screenshots(tmp_path: Path, make_photo: MakePhoto) -> None:
     assert tree(tmp_path) == {
         "2024-05-01/a.jpg",
         "screenshots/marked.jpg",
-        "screenshots/Screenshot 2026-11-30 at 10-02-59 Discord.jpg",
+        "screenshots/Screenshot 2025-02-11 at 16-43-08 Example.jpg",
     }
     assert "using UserComment Screenshot" in result.output
 
@@ -198,23 +198,23 @@ def test_file_named_as_directory_for_others(
     assert tree(tmp_path) == {"a.jpg", "song.mp3", name}
 
 
-CHAT = "signal-2026-07-31-204113.jpg"
+CHAT = "signal-2025-09-18-071526.jpg"
 
 
 def test_sorts_chats_into_nested_directories(
     tmp_path: Path, make_photo: MakePhoto
 ) -> None:
     make_photo(CHAT)
-    make_photo("photo_2026-03-13 20.50.57.jpg")
+    make_photo("photo_2025-02-07 09.31.14.jpg")
 
     result = run(str(tmp_path))
 
     assert result.exit_code == 0
     assert tree(tmp_path) == {
-        f"chats/2026-07-31/{CHAT}",
-        "chats/2026-03-13/photo_2026-03-13 20.50.57.jpg",
+        f"chats/2025-09-18/{CHAT}",
+        "chats/2025-02-07/photo_2025-02-07 09.31.14.jpg",
     }
-    assert f"Moving {CHAT} to chats/2026-07-31/{CHAT}, using the file name" in (
+    assert f"Moving {CHAT} to chats/2025-09-18/{CHAT}, using the file name" in (
         result.output
     )
 
@@ -228,9 +228,9 @@ def test_sorts_files_saved_by_chat_apps(
     signal = make_photo("IMG_1234.jpg")
     telegram = make_video("IMG_1235.mov", datetime(1904, 1, 1, tzinfo=UTC))
     browser = make_photo("IMG_1236.jpg")
-    modified = datetime(2026, 7, 31, 12).astimezone().timestamp()
+    modified = datetime(2025, 9, 18, 12).astimezone().timestamp()
     for path, app in (signal, "Signal"), (telegram, "Telegram"), (browser, "Firefox"):
-        value = f"0081;6a6d0a1c;{app};"
+        value = f"0081;68cb0f21;{app};"
         subprocess.run(  # noqa: S603
             ["xattr", "-w", "com.apple.quarantine", value, str(path)],  # noqa: S607
             check=True,
@@ -241,8 +241,8 @@ def test_sorts_files_saved_by_chat_apps(
 
     assert result.exit_code == 0
     assert tree(tmp_path) == {
-        "chats/2026-07-31/IMG_1234.jpg",
-        "chats/2026-07-31/IMG_1235.mov",
+        "chats/2025-09-18/IMG_1234.jpg",
+        "chats/2025-09-18/IMG_1235.mov",
         "IMG_1236.jpg",
     }
     assert "Skipping IMG_1236.jpg: no date taken\n" in result.output
@@ -262,7 +262,7 @@ def test_moves_nothing_if_apps_cannot_be_read(
     assert tree(tmp_path) == {"a.jpg", "undated.jpg"}
 
 
-@pytest.mark.parametrize("blocker", ["chats", "chats/2026-07-31"])
+@pytest.mark.parametrize("blocker", ["chats", "chats/2025-09-18"])
 def test_file_in_place_of_chats_directory(
     blocker: str, tmp_path: Path, make_photo: MakePhoto
 ) -> None:
@@ -280,7 +280,7 @@ def test_file_in_place_of_chats_directory(
     assert tree(tmp_path) == before
 
 
-@pytest.mark.parametrize("locked", ["chats", "chats/2026-07-31"])
+@pytest.mark.parametrize("locked", ["chats", "chats/2025-09-18"])
 def test_chats_directory_is_not_writable(
     locked: str, tmp_path: Path, make_photo: MakePhoto
 ) -> None:
@@ -303,7 +303,7 @@ def test_chats_directory_is_not_writable(
 def test_never_overwrites_chats(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo(CHAT)
-    existing = tmp_path / "chats" / "2026-07-31" / CHAT
+    existing = tmp_path / "chats" / "2025-09-18" / CHAT
     existing.parent.mkdir(parents=True)
     existing.write_bytes(JPEG)
 
@@ -311,10 +311,10 @@ def test_never_overwrites_chats(tmp_path: Path, make_photo: MakePhoto) -> None:
 
     assert result.exit_code == 1
     assert (
-        f"Problem with {CHAT}: chats/2026-07-31/{CHAT} already exists\n"
+        f"Problem with {CHAT}: chats/2025-09-18/{CHAT} already exists\n"
         in result.output
     )
-    assert tree(tmp_path) == {"a.jpg", CHAT, f"chats/2026-07-31/{CHAT}"}
+    assert tree(tmp_path) == {"a.jpg", CHAT, f"chats/2025-09-18/{CHAT}"}
     assert existing.read_bytes() == JPEG
 
 
