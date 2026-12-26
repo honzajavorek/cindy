@@ -42,10 +42,10 @@ EXTENSION_DIRS = {
 SCREENSHOT_NAMES = (
     # Browsers
     re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b"),
-    # macOS
-    re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\b"),
-    # Mull on Android
-    re.compile(r"Screenshot_\d{8}-\d{6}_Mull\b"),
+    # macOS, which doesn't pad the hour
+    re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}\b"),
+    # Mull on Android, which may number the files
+    re.compile(r"Screenshot_\d{8}-\d{6}_Mull(?:_\d+)?\b"),
     # Townscaper
     re.compile(r"Townscaper \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\b"),
 )

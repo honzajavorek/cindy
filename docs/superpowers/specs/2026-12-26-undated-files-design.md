@@ -11,8 +11,8 @@ The author needs to tidy up folders where phone photos are mixed with everything
 The first rule that matches wins. "Undated" means there's no date taken inside.
 
 1. **Screenshots** (images) go to `screenshots/`, dated or not. The mark in metadata and the browser name work as now. New are these names:
-   - macOS, for files which lost the mark: `Screenshot 2026-06-22 at 14.51.12`
-   - Mull on Android: `Screenshot_20260616-202658_Mull`
+   - macOS, for files which lost the mark: `Screenshot 2026-06-22 at 14.51.12`. The hour isn't padded: `Screenshot 2026-03-13 at 9.50.43`, `at 0.04.11`
+   - Mull on Android: `Screenshot_20260616-202658_Mull`, possibly numbered: `Screenshot_20260616-202658_Mull_1.webp`
    - Townscaper: `Townscaper 2026-11-22 18-42-40`
 2. **Screen recordings** (videos), named like `Screen Recording 2026-11-23 at 14.52.29`, go to `recordings/`, dated or not. Until now, dated ones were sorted by date.
 3. **Dated** photos and videos go to `2026-05-01/`, as now.

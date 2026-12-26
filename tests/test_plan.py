@@ -46,6 +46,9 @@ def test_video_date_is_converted_to_time_zone() -> None:
         ("Screenshot 2026-06-22 at 14.51.12.png", {}, "the file name"),
         ("Screenshot_20260616-202658_Mull.jpg", {}, "the file name"),
         ("Townscaper 2026-11-22 18-42-40.png", {}, "the file name"),
+        ("Screenshot_20260616-202658_Mull_1.webp", {}, "the file name"),
+        ("Screenshot 2026-03-13 at 9.50.43.png", {}, "the file name"),
+        ("Screenshot 2026-03-13 at 0.04.11.png", {}, "the file name"),
     ],
 )
 def test_screenshot_moves_to_its_own_directory(
