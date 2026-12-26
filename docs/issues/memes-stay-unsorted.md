@@ -2,7 +2,7 @@
 
 **Severity:** low, parked because recognizing them is too slow
 
-Memes should go to `memes/`, but they usually have no date, so Cindy leaves them where they are. Metadata doesn't tell them apart from other undated images.
+Memes should go to `memes/`, but they usually have no date. Videos are recognized by their names, images aren't: Cindy leaves them where they are, unless they're from a chat app. Metadata doesn't tell them apart from other undated images.
 
 Tried on macOS 27.3 with an M5, on 228 files from a real folder, checked by eye:
 
@@ -12,4 +12,4 @@ Tried on macOS 27.3 with an M5, on 228 files from a real folder, checked by eye:
 
 ## Proposed fix
 
-Try again when the model gets faster. Ask it only about images which would otherwise stay where they are, i.e. those without a date which aren't screenshots. That was 80 images, about 90 seconds. Move only those it calls a meme, and leave the image alone if the model refuses it or isn't available.
+Try again when the model gets faster. Ask it only about images which would otherwise stay where they are, i.e. those without a date which aren't screenshots or from a chat app. Before chat files were sorted, there were 80 undated images, about 90 seconds. Move only those it calls a meme, and leave the image alone if the model refuses it or isn't available.

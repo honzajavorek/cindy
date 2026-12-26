@@ -22,7 +22,7 @@ The first rule that matches wins. "Undated" means there's no date taken inside.
    - otherwise, if macOS noted that Signal or Telegram saved the file, by the date it was modified
 6. The rest stays where it is.
 
-Names must match exactly, including the shape of dates. A name with an impossible date is a problem, so nothing is moved.
+Names must match exactly, including the shape of dates. In `chats`, where the date comes from the name, an impossible date is a problem, so nothing is moved. Screenshot and recording names don't use their date, so it isn't checked.
 
 On the real folder, 58 of the 101 files get sorted: 42 to `chats`, 9 to `memes`, 5 to `recordings`, 2 to `screenshots`.
 
