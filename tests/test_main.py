@@ -112,6 +112,26 @@ def test_sorts_current_directory(
     assert tree(tmp_path) == {"2024-05-01/a.jpg", "2024-05-01/-b.jpg"}
 
 
+@pytest.mark.parametrize("absolute", [True, False])
+def test_prints_full_path_only_once(
+    absolute: bool,  # noqa: FBT001
+    tmp_path: Path,
+    make_photo: MakePhoto,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("undated.jpg")
+    monkeypatch.chdir(tmp_path)
+
+    result = run(str(tmp_path) if absolute else ".")
+
+    assert result.output.splitlines() == [
+        f"Reading 2 files in {tmp_path.resolve()}",
+        "Skipping undated.jpg: no date taken",
+        "Moving a.jpg to 2024-05-01/a.jpg, using CreateDate 2024:05:01 10:00:00",
+    ]
+
+
 @pytest.mark.usefixtures("_prague")
 def test_sorts_videos_by_local_date(tmp_path: Path, make_video: MakeVideo) -> None:
     night = datetime(2024, 5, 1, 22, 30, tzinfo=UTC)
@@ -170,7 +190,7 @@ def test_file_named_as_directory_for_others(
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert f"{tmp_path / name} is not a directory" in result.output
+    assert f": {name} is not a directory\n" in result.output
     assert tree(tmp_path) == {"a.jpg", "song.mp3", name}
 
 
@@ -194,7 +214,7 @@ def test_leaves_some_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
         ".localized": "hidden",
         "link.jpg": "a link",
     }.items():
-        assert f"Skipping {tmp_path / name}: {reason}" in result.output
+        assert f"Skipping {name}: {reason}\n" in result.output
 
 
 def test_empty_directory(tmp_path: Path) -> None:
@@ -214,7 +234,7 @@ def test_never_overwrites_photos(tmp_path: Path, make_photo: MakePhoto) -> None:
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert f"{existing} already exists" in result.output
+    assert "Problem with b.jpg: 2024-05-01/b.jpg already exists\n" in result.output
     assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01/b.jpg"}
     assert existing.read_bytes() == JPEG
 
@@ -229,7 +249,7 @@ def test_file_in_place_of_target_directory(
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert f"{tmp_path / '2024-05-01'} is not a directory" in result.output
+    assert "Problem with b.jpg: 2024-05-01 is not a directory\n" in result.output
     assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01"}
 
 
@@ -244,7 +264,7 @@ def test_target_directory_is_not_writable(
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert f"{directory} is not writable" in result.output
+    assert "Problem with b.jpg: 2024-05-01 is not writable\n" in result.output
     assert tree(tmp_path) == {"a.jpg", "b.jpg"}
 
 

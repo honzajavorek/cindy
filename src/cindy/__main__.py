@@ -34,20 +34,21 @@ def main(images_dir: Path, *, force: bool) -> None:
     check_place(images_dir, force=force)
 
     files, skipped = list_files(images_dir)
-    click.echo(f"Reading {len(files)} files in {images_dir}")
+    click.echo(f"Reading {len(files)} files in {images_dir.resolve()}")
     plan = plan_moves(read_metadata(files))
 
     for skip in (*skipped, *plan.skipped):
-        click.echo(f"Skipping {skip.path}: {skip.reason}")
+        click.echo(f"Skipping {skip.path.name}: {skip.reason}")
 
     failures = (*plan.failures, *find_conflicts(plan.moves))
     if failures:
         for failure in failures:
-            click.echo(f"Problem with {failure.path}: {failure.reason}", err=True)
+            click.echo(f"Problem with {failure.path.name}: {failure.reason}", err=True)
         raise click.ClickException("Nothing was moved")
 
     for count, move in enumerate(plan.moves):
-        click.echo(f"Moving {move.source} to {move.target}, using {move.reason}")
+        target = move.target.relative_to(images_dir)
+        click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
         try:
             move.target.parent.mkdir(exist_ok=True)
             move.source.rename(move.target)
@@ -102,11 +103,14 @@ def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
         if not os.path.lexists(directory):
             continue
         if not directory.is_dir():
-            conflicts.append(Problem(move.source, f"{directory} is not a directory"))
+            conflicts.append(
+                Problem(move.source, f"{directory.name} is not a directory")
+            )
         elif not os.access(directory, os.W_OK | os.X_OK):
-            conflicts.append(Problem(move.source, f"{directory} is not writable"))
+            conflicts.append(Problem(move.source, f"{directory.name} is not writable"))
         elif os.path.lexists(move.target):
-            conflicts.append(Problem(move.source, f"{move.target} already exists"))
+            target = f"{directory.name}/{move.target.name}"
+            conflicts.append(Problem(move.source, f"{target} already exists"))
     return conflicts
 
 

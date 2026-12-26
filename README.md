@@ -37,6 +37,7 @@ What to expect:
 
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
+-   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
 -   Directories, links, hidden files, and photos or videos without a date (except screenshots) stay where they are.
 -   If any file can't be read, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
