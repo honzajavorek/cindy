@@ -38,11 +38,12 @@ What to expect:
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
--   Directories, links, hidden files, and photos or videos without a date (except screenshots and screen recordings) stay where they are.
+-   Directories, links, hidden files, and photos or videos without a date (except screenshots, screen recordings and memes) stay where they are.
 -   If any file can't be read, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2026-11-30 at 10-02-59.png`.
 -   Screen recordings, e.g. `Screen Recording 2026-11-23 at 14.52.29.mov`, go to `recordings`, dated or not.
+-   Undated videos downloaded by yt-dlp go to `memes`: names starting with `Video by `, or ending with an ID in brackets, e.g. `Clip [aB3dE6gH9jK].mp4` or `Clip [1000000000000001].mp4`.
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 

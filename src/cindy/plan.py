@@ -10,6 +10,7 @@ from cindy.dates import find_date_taken
 
 SCREENSHOTS_DIR = "screenshots"
 RECORDINGS_DIR = "recordings"
+MEMES_DIR = "memes"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
@@ -53,6 +54,10 @@ SCREENSHOT_NAMES = (
 SCREEN_RECORDING_NAME = re.compile(
     r"Screen Recording \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\b"
 )
+
+# Videos downloaded by yt-dlp, named by the uploader or with an ID in brackets
+DOWNLOADED_VIDEO_NAME = re.compile(r"Video by ")
+DOWNLOADED_VIDEO_ID = re.compile(r"\[(?:[A-Za-z0-9_-]{11}|[0-9]+)\]$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +130,10 @@ def plan_moves(
             failures.append(Problem(path, str(e)))
             continue
         if taken is None:
-            skipped.append(Problem(path, "no date taken"))
+            if kind == "video" and is_meme_name(path):
+                moves.append(move_into(MEMES_DIR, path, "the file name"))
+            else:
+                skipped.append(Problem(path, "no date taken"))
             continue
 
         moves.append(move_into(taken.day.isoformat(), path, taken.origin))
@@ -173,6 +181,13 @@ def find_damage_reason(metadata: Mapping[str, str]) -> str | None:
     # Only damage is reported as a warning, see exiftool.py
     warning = metadata.get("Warning")
     return f'the warning "{warning}"' if warning else None
+
+
+def is_meme_name(path: Path) -> bool:
+    """Tell whether the name is of a video downloaded by yt-dlp"""
+    return bool(
+        DOWNLOADED_VIDEO_NAME.match(path.name) or DOWNLOADED_VIDEO_ID.search(path.stem)
+    )
 
 
 def find_screenshot_reason(name: str, metadata: Mapping[str, str]) -> str | None:

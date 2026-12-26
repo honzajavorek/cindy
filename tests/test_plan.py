@@ -142,6 +142,68 @@ def test_similar_files_are_not_screen_recordings(
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        "Video by someone.mp4",
+        "Video by someone.1.mp4",
+        "Clip [aB3dE6gH9jK].mp4",
+        "Some title (remix) [a1_bC-d2_E3].mp4",
+        "Nějaký vymyšlený titulek [1000000000000001].mp4",
+    ],
+)
+def test_undated_meme_moves_to_memes(name: str) -> None:
+    path = Path("photos") / name
+
+    assert plan_moves({path: {"MIMEType": "video/mp4"}}) == Plan(
+        moves=(Move(path, Path("photos/memes") / name, "the file name"),),
+        skipped=(),
+        failures=(),
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Video by someone.mp4",
+        "Clip [aB3dE6gH9jK].mp4",
+        "Clip [1000000000000001].mp4",
+    ],
+)
+def test_dated_video_with_meme_name_moves_to_its_date(name: str) -> None:
+    plan = plan_moves(
+        {Path(name): {"MIMEType": "video/mp4", "CreateDate": "2024:05:01 10:00:00"}}
+    )
+
+    assert [move.target for move in plan.moves] == [Path("2024-05-01") / name]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Video 1.mp4",
+        "My video by someone.mp4",
+        "Clip [aB3dE6gH9j].mp4",
+        "Clip [aB3dE6gH9jK] copy.mp4",
+        "Clip aB3dE6gH9jK.mp4",
+    ],
+)
+def test_similar_undated_videos_are_not_memes(name: str) -> None:
+    path = Path(name)
+
+    plan = plan_moves({path: {"MIMEType": "video/mp4"}})
+
+    assert plan.skipped == (Problem(path, "no date taken"),)
+
+
+def test_undated_image_with_meme_name_is_not_a_meme() -> None:
+    path = Path("Clip [aB3dE6gH9jK].jpg")
+
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
+
+    assert plan.skipped == (Problem(path, "no date taken"),)
+
+
+@pytest.mark.parametrize(
     ("metadata", "reason"),
     [
         ({"Error": "File is empty"}, 'the error "File is empty"'),
