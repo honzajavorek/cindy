@@ -9,10 +9,10 @@ import pytest
 from cindy import quarantine
 from cindy.quarantine import parse_output, read_apps
 
-# Real values, as written by apps
+# Made up, in the shape apps write them
 SIGNAL = "0083;68cb0f21;Signal;"
-TELEGRAM = "0081;67a5d3b8;Telegram;00000000-1111-2222-3333-444444444444"
-FIREFOX = "0181;67a5d3b8;Firefox;55555555-6666-7777-8888-999999999999"
+TELEGRAM = "0081;67a5d3b8;Telegram;AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+FIREFOX = "0181;67a5d3b8;Firefox;aaaaaaaa-bbbb-cccc-dddd-ffffffffffff"
 
 
 def missing(name: str) -> str:
