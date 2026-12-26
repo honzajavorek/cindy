@@ -77,17 +77,41 @@ def test_similar_files_are_not_screenshots(name: str, metadata: dict[str, str]) 
     assert [move.target for move in plan.moves] == [Path("2024-05-01") / name]
 
 
-def test_damaged_screenshot_is_a_failure() -> None:
-    metadata = {
-        "MIMEType": "image/png",
-        "UserComment": "Screenshot",
-        "Warning": "Truncated PNG image",
-    }
-
-    plan = plan_moves({Path("a.png"): metadata})
-
-    assert plan == Plan(
-        moves=(), skipped=(), failures=(Problem(Path("a.png"), "Truncated PNG image"),)
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        ({"Error": "File is empty"}, 'the error "File is empty"'),
+        ({"Error": "File format error"}, 'the error "File format error"'),
+        (
+            {"Error": "Entire file is binary zeros"},
+            'the error "Entire file is binary zeros"',
+        ),
+        (
+            {"Error": "First 128 kB of file is binary zeros"},
+            'the error "First 128 kB of file is binary zeros"',
+        ),
+        (PHOTO | {"Warning": "JPEG format error"}, 'the warning "JPEG format error"'),
+        (
+            {
+                "MIMEType": "image/png",
+                "UserComment": "Screenshot",
+                "Warning": "Truncated PNG image",
+            },
+            'the warning "Truncated PNG image"',
+        ),
+        (
+            {"MIMEType": "application/pdf", "Warning": "Truncated file"},
+            'the warning "Truncated file"',
+        ),
+    ],
+)
+def test_damaged_file_moves_to_its_own_directory(
+    metadata: dict[str, str], reason: str
+) -> None:
+    assert plan_moves({Path("photos/a"): metadata}) == Plan(
+        moves=(Move(Path("photos/a"), Path("photos/damaged/a"), reason),),
+        skipped=(),
+        failures=(),
     )
 
 
@@ -103,7 +127,7 @@ def test_damaged_screenshot_is_a_failure() -> None:
         ),
         (
             "notes.txt",
-            {"MIMEType": "text/plain", "Warning": "Truncated file"},
+            {"MIMEType": "text/plain"},
             "texts",
             "the .txt extension",
         ),
@@ -163,16 +187,16 @@ def test_skips_photos_without_date() -> None:
 def test_reports_every_failure() -> None:
     plan = plan_moves(
         {
-            Path("empty.jpg"): {"Error": "File is empty"},
-            Path("cut.jpg"): PHOTO | {"Warning": "JPEG format error"},
+            Path("locked.jpg"): {"Error": "Error opening file"},
+            Path("new.raw"): {"Error": "Unsupported RAW file type"},
             Path("good.jpg"): PHOTO,
             Path("bad.jpg"): PHOTO | {"CreateDate": "2024:13:45 99:00:00"},
         }
     )
 
     assert plan.failures == (
-        Problem(Path("empty.jpg"), "File is empty"),
-        Problem(Path("cut.jpg"), "JPEG format error"),
+        Problem(Path("locked.jpg"), "Error opening file"),
+        Problem(Path("new.raw"), "Unsupported RAW file type"),
         Problem(Path("bad.jpg"), "Could not parse date '2024:13:45 99:00:00'"),
     )
     assert [move.source for move in plan.moves] == [Path("good.jpg")]

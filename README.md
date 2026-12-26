@@ -30,6 +30,7 @@ Other files go to directories by their kind:
 -   `pdfs`: PDFs
 -   `documents`: text documents, spreadsheets and presentations (`.rtf`, `.doc`, `.docx`, `.odt`, `.pages`, `.xls`, `.xlsx`, `.ods`, `.numbers`, `.ppt`, `.pptx`, `.odp`)
 -   `texts`: `.txt` and `.md`
+-   `damaged`: empty and damaged files of any kind, including photos and videos
 -   `files`: everything else, including a few rare formats exiftool doesn't recognize as media, e.g. MIDI
 
 What to expect:
@@ -37,8 +38,8 @@ What to expect:
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Directories, links, hidden files, and photos or videos without a date (except screenshots) stay where they are.
--   If any file is damaged according to exiftool, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
-    Exiftool can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
+-   If any file can't be read, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
+-   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by a name browsers give them, e.g. `Screenshot 2026-11-30 at 10-02-59.png`. Screen recordings are sorted as any other video.
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.

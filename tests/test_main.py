@@ -300,7 +300,7 @@ def test_says_how_far_it_got_if_moving_fails(
     assert tree(tmp_path) == {"2024-05-01/a.jpg", "b.jpg"}
 
 
-def test_moves_nothing_if_a_dated_video_is_cut_off(
+def test_separates_damaged_files(
     tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
 ) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
@@ -308,17 +308,42 @@ def test_moves_nothing_if_a_dated_video_is_cut_off(
     with video.open("ab") as file:
         # Says it's 1000 bytes long, but ends much earlier
         file.write(struct.pack(">I4s", 1000, b"mdat") + bytes(8))
+    (tmp_path / "cut.jpg").write_bytes(JPEG[:40])
+    (tmp_path / "empty.jpg").touch()
+    (tmp_path / "empty.txt").touch()
+    (tmp_path / "zeros.jpg").write_bytes(bytes(1000))
+    (tmp_path / "half zeros.jpg").write_bytes(bytes(100_000) + b"hello")
+    (tmp_path / "binary.txt").write_bytes(b"\x00\x01\x02\x03")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "2024-05-01/a.jpg",
+        "damaged/cut.mov",
+        "damaged/cut.jpg",
+        "damaged/empty.jpg",
+        "damaged/empty.txt",
+        "damaged/zeros.jpg",
+        "damaged/half zeros.jpg",
+        "damaged/binary.txt",
+    }
+
+
+def test_moves_nothing_if_a_file_cannot_be_read(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("locked.jpg", CreateDate="2024:05:01 10:00:00").chmod(0)
 
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert "runcated 'mdat' data" in result.output
-    assert tree(tmp_path) == {"a.jpg", "cut.mov"}
+    assert "Error opening file" in result.output
+    assert tree(tmp_path) == {"a.jpg", "locked.jpg"}
 
 
-def test_moves_nothing_if_any_file_is_bad(
-    tmp_path: Path, make_photo: MakePhoto
-) -> None:
+def test_moves_nothing_if_a_date_is_bad(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo("bad.jpg", CreateDate="2024:13:45 99:00:00")
     (tmp_path / "empty.jpg").touch()
@@ -328,7 +353,6 @@ def test_moves_nothing_if_any_file_is_bad(
     assert result.exit_code == 1
     assert tree(tmp_path) == {"a.jpg", "bad.jpg", "empty.jpg"}
     assert "Could not parse date '2024:13:45 99:00:00'" in result.output
-    assert "File is empty" in result.output
 
 
 def test_real_rules(monkeypatch: pytest.MonkeyPatch) -> None:

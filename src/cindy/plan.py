@@ -12,6 +12,12 @@ SCREENSHOTS_DIR = "screenshots"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
+DAMAGED_DIR = "damaged"
+
+# Other errors don't mean damage, e.g. exiftool may not have a permission to read
+DAMAGE_ERROR = re.compile(
+    r"File is empty|File format error|(Entire file|First .+ of file) is .+"
+)
 
 # Exiftool says text/plain for many kinds of files, so the extension tells more
 EXTENSION_DIRS = {
@@ -73,6 +79,11 @@ def plan_moves(
     failures: list[Problem] = []
 
     for path, metadata in files.items():
+        damage = find_damage_reason(metadata)
+        if damage:
+            moves.append(move_into(DAMAGED_DIR, path, damage))
+            continue
+
         error = metadata.get("Error")
         if error == "Unknown file type":
             moves.append(move_other(path, mime_type=None))
@@ -85,12 +96,6 @@ def plan_moves(
         kind = mime_type.partition("/")[0]
         if kind not in {"image", "video"}:
             moves.append(move_other(path, mime_type))
-            continue
-
-        # Only damage is reported as a warning, see exiftool.py
-        warning = metadata.get("Warning")
-        if warning:
-            failures.append(Problem(path, warning))
             continue
 
         if kind == "image":
@@ -134,6 +139,16 @@ def move_other(path: Path, mime_type: str | None) -> Move:
 def move_into(directory: str, path: Path, reason: str) -> Move:
     """Move the file to a directory next to it, keeping its name"""
     return Move(path, path.parent / directory / path.name, reason)
+
+
+def find_damage_reason(metadata: Mapping[str, str]) -> str | None:
+    """Explain why the file is damaged, or return None if it isn't"""
+    error = metadata.get("Error")
+    if error:
+        return f'the error "{error}"' if DAMAGE_ERROR.fullmatch(error) else None
+    # Only damage is reported as a warning, see exiftool.py
+    warning = metadata.get("Warning")
+    return f'the warning "{warning}"' if warning else None
 
 
 def find_screenshot_reason(name: str, metadata: Mapping[str, str]) -> str | None:
