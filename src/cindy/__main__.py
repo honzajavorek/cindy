@@ -7,12 +7,9 @@ from pathlib import Path
 import click
 
 from cindy.exiftool import read_metadata
-from cindy.places import PHOTOS_WORD, is_allowed
+from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.touchid import NotConfirmedError, confirm
-
-# Cindy moves all visible files, so it would make a mess of any other directory
-ALLOWED_DIRS = (Path("/Users/honza/Code/cindy"), Path("/tmp"))  # noqa: S108
 
 
 @click.command()

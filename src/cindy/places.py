@@ -3,6 +3,10 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+# Cindy moves all visible files, so it would make a mess of any other directory
+ALLOWED_DIRS = (Path("/Users/honza/Code/cindy"), Path("/tmp"))  # noqa: S108
+
+# Directories with this in their path are allowed, too
 PHOTOS_WORD = "foto"
 
 

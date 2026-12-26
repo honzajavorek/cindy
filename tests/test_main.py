@@ -7,11 +7,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from click import ClickException
 from click.testing import CliRunner, Result
 from conftest import JPEG, MakePhoto, MakeVideo
 
 from cindy import __main__, touchid
-from cindy.__main__ import main
+from cindy.__main__ import check_place, main
+from cindy.places import ALLOWED_DIRS
 
 
 def run(*args: str) -> Result:
@@ -323,6 +325,17 @@ def test_moves_nothing_if_any_file_is_bad(
     assert tree(tmp_path) == {"a.jpg", "bad.jpg", "empty.jpg"}
     assert "Could not parse date '2024:13:45 99:00:00'" in result.output
     assert "File is empty" in result.output
+
+
+def test_real_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(__main__, "ALLOWED_DIRS", ALLOWED_DIRS)
+
+    # On macOS, /tmp is a link
+    for path in ("/tmp", "/tmp/cindy/a", "/Users/honza/Code/cindy/a"):  # noqa: S108
+        check_place(Path(path), force=False)
+    for path in ("/", "/Users/honza", "/Users/honza/Code/other"):
+        with pytest.raises(ClickException, match="Refusing to sort"):
+            check_place(Path(path), force=False)
 
 
 @pytest.mark.usefixtures("_refused")
