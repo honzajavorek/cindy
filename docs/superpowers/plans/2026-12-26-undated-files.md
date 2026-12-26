@@ -1,6 +1,6 @@
 # Sort chats, memes and recordings into their own directories
 
-**Status:** in progress
+**Status:** done
 
 Design: `docs/superpowers/specs/2026-12-26-undated-files-design.md`.
 
@@ -39,7 +39,7 @@ Each task starts with failing tests, updates the README where behavior changes, 
 ## 5. Check on real files and finish
 - [x] Dry run on `BORDELLEFTOVERS`, moving nothing: expect 42 chats, 9 memes, 5 recordings, 2 screenshots, 43 staying.
 - [x] Dry run on `BORDEL`, before and after: only the files the design names may change their target. Compare the time, too.
-- [ ] All checks, final review, rebase, push to `main`. Don't sort the real folders, that's up to the author.
+- [x] All checks, final review, rebase, push to `main`. Don't sort the real folders, that's up to the author.
 
 ## Not included
 - Memes among images, vertical videos, a directory for the rest.
