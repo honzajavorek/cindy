@@ -43,6 +43,9 @@ def test_video_date_is_converted_to_time_zone() -> None:
         ),
         ("Screenshot 2026-11-30 at 10-02-59 Discord.png", {}, "the file name"),
         ("Screenshot 2026-11-30 at 10-02-59.png", {}, "the file name"),
+        ("Screenshot 2026-06-22 at 14.51.12.png", {}, "the file name"),
+        ("Screenshot_20260616-202658_Mull.jpg", {}, "the file name"),
+        ("Townscaper 2026-11-22 18-42-40.png", {}, "the file name"),
     ],
 )
 def test_screenshot_moves_to_its_own_directory(
@@ -65,9 +68,17 @@ def test_screenshot_moves_to_its_own_directory(
         ("a.jpg", {"UserComment": "Screenshot of my cat"}),
         ("Screenshot of my cat.jpg", {}),
         ("My Screenshot 2026-11-30 at 10-02-59.jpg", {}),
+        ("Screenshot 2026-06-22 at 14.51.jpg", {}),
+        ("Screenshot_20260616-202658.jpg", {}),
+        ("Screenshot_20260616-202658_Mull_copy.jpg", {}),
+        ("Townscaper 2026-11-22 18-42-40.mov", {"MIMEType": "video/quicktime"}),
         (
             "Screenshot 2026-11-30 at 10-02-59.mov",
             {"MIMEType": "video/quicktime", "UserComment": "Screenshot"},
+        ),
+        (
+            "Screenshot 2026-06-22 at 14.51.12.mov",
+            {"MIMEType": "video/quicktime"},
         ),
     ],
 )
@@ -75,6 +86,56 @@ def test_similar_files_are_not_screenshots(name: str, metadata: dict[str, str]) 
     plan = plan_moves({Path(name): PHOTO | metadata})
 
     assert [move.target for move in plan.moves] == [Path("2024-05-01") / name]
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"MIMEType": "video/quicktime"},
+        {"MIMEType": "video/quicktime", "CreationDate": "2024:05:01 10:00:00"},
+    ],
+)
+def test_screen_recording_moves_to_recordings(metadata: dict[str, str]) -> None:
+    name = "Screen Recording 2026-11-23 at 14.52.29.mov"
+    path = Path("photos") / name
+
+    assert plan_moves({path: metadata}) == Plan(
+        moves=(Move(path, Path("photos/recordings") / name, "the file name"),),
+        skipped=(),
+        failures=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata", "target"),
+    [
+        (
+            "Screen Recording of my cat.mov",
+            {"MIMEType": "video/quicktime"},
+            None,
+        ),
+        (
+            "Screen Recording 2026-11-23 at 14.52.mov",
+            {"MIMEType": "video/quicktime", "CreationDate": "2024:05:01 10:00:00"},
+            "2024-05-01",
+        ),
+        (
+            "Screen Recording 2026-11-23 at 14.52.29.jpg",
+            {"MIMEType": "image/jpeg", "CreateDate": "2024:05:01 10:00:00"},
+            "2024-05-01",
+        ),
+    ],
+)
+def test_similar_files_are_not_screen_recordings(
+    name: str, metadata: dict[str, str], target: str | None
+) -> None:
+    path = Path(name)
+    plan = plan_moves({path: metadata})
+
+    if target is None:
+        assert plan.skipped == (Problem(path, "no date taken"),)
+    else:
+        assert [move.target for move in plan.moves] == [Path(target) / name]
 
 
 @pytest.mark.parametrize(

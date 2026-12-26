@@ -9,6 +9,7 @@ from pathlib import Path
 from cindy.dates import find_date_taken
 
 SCREENSHOTS_DIR = "screenshots"
+RECORDINGS_DIR = "recordings"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
@@ -37,8 +38,21 @@ EXTENSION_DIRS = {
     ".odp": "documents",
 }
 
-# Browsers name screenshots like this, but don't mark them in metadata
-SCREENSHOT_NAME = re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b")
+# Screenshots which lost the mark in metadata are recognized by how their apps name them
+SCREENSHOT_NAMES = (
+    # Browsers
+    re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b"),
+    # macOS
+    re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\b"),
+    # Mull on Android
+    re.compile(r"Screenshot_\d{8}-\d{6}_Mull\b"),
+    # Townscaper
+    re.compile(r"Townscaper \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\b"),
+)
+
+SCREEN_RECORDING_NAME = re.compile(
+    r"Screen Recording \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\b"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,11 +112,10 @@ def plan_moves(
             moves.append(move_other(path, mime_type))
             continue
 
-        if kind == "image":
-            reason = find_screenshot_reason(path.name, metadata)
-            if reason:
-                moves.append(move_into(SCREENSHOTS_DIR, path, reason))
-                continue
+        named = move_by_name(path, kind, metadata)
+        if named:
+            moves.append(named)
+            continue
 
         try:
             taken = find_date_taken(
@@ -118,6 +131,17 @@ def plan_moves(
         moves.append(move_into(taken.day.isoformat(), path, taken.origin))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
+
+
+def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | None:
+    """Move a screenshot or a screen recording, whether it has a date or not"""
+    if kind == "image":
+        reason = find_screenshot_reason(path.name, metadata)
+        if reason:
+            return move_into(SCREENSHOTS_DIR, path, reason)
+    elif SCREEN_RECORDING_NAME.match(path.name):
+        return move_into(RECORDINGS_DIR, path, "the file name")
+    return None
 
 
 def move_other(path: Path, mime_type: str | None) -> Move:
@@ -156,6 +180,6 @@ def find_screenshot_reason(name: str, metadata: Mapping[str, str]) -> str | None
     # Written by macOS and iPhone
     if metadata.get("UserComment") == "Screenshot":
         return "UserComment Screenshot"
-    if SCREENSHOT_NAME.match(name):
+    if any(pattern.match(name) for pattern in SCREENSHOT_NAMES):
         return "the file name"
     return None
