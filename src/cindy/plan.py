@@ -10,7 +10,26 @@ from cindy.dates import find_date_taken
 
 SCREENSHOTS_DIR = "screenshots"
 AUDIO_DIR = "audio"
+PDFS_DIR = "pdfs"
 FILES_DIR = "files"
+
+# Exiftool says text/plain for many kinds of files, so the extension tells more
+EXTENSION_DIRS = {
+    ".txt": "texts",
+    ".md": "texts",
+    ".rtf": "documents",
+    ".doc": "documents",
+    ".docx": "documents",
+    ".odt": "documents",
+    ".pages": "documents",
+    ".xls": "documents",
+    ".xlsx": "documents",
+    ".ods": "documents",
+    ".numbers": "documents",
+    ".ppt": "documents",
+    ".pptx": "documents",
+    ".odp": "documents",
+}
 
 # Browsers name screenshots like this, but don't mark them in metadata
 SCREENSHOT_NAME = re.compile(r"Screenshot \d{4}-\d{2}-\d{2} at \d{2}-\d{2}-\d{2}\b")
@@ -56,7 +75,7 @@ def plan_moves(
     for path, metadata in files.items():
         error = metadata.get("Error")
         if error == "Unknown file type":
-            moves.append(move_into(FILES_DIR, path, "unknown file type"))
+            moves.append(move_other(path, mime_type=None))
             continue
         if error:
             failures.append(Problem(path, error))
@@ -65,8 +84,7 @@ def plan_moves(
         mime_type = metadata["MIMEType"]
         kind = mime_type.partition("/")[0]
         if kind not in {"image", "video"}:
-            directory = AUDIO_DIR if kind == "audio" else FILES_DIR
-            moves.append(move_into(directory, path, f"MIMEType {mime_type}"))
+            moves.append(move_other(path, mime_type))
             continue
 
         # Only damage is reported as a warning, see exiftool.py
@@ -95,6 +113,22 @@ def plan_moves(
         moves.append(move_into(taken.day.isoformat(), path, taken.origin))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
+
+
+def move_other(path: Path, mime_type: str | None) -> Move:
+    """Move a file which isn't a photo or video to a directory by its kind
+
+    None means that exiftool doesn't know the type.
+    """
+    reason = f"MIMEType {mime_type}" if mime_type else "unknown file type"
+    if mime_type and mime_type.startswith("audio/"):
+        return move_into(AUDIO_DIR, path, reason)
+    if mime_type == "application/pdf":
+        return move_into(PDFS_DIR, path, reason)
+    extension = path.suffix.lower()
+    if extension in EXTENSION_DIRS:
+        return move_into(EXTENSION_DIRS[extension], path, f"the {extension} extension")
+    return move_into(FILES_DIR, path, reason)
 
 
 def move_into(directory: str, path: Path, reason: str) -> Move:

@@ -24,8 +24,15 @@ $ cindy ~/Pictures/foto/unsorted
 Without an argument, Cindy sorts the current directory.
 It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2024-05-01/x.jpg`.
 Screenshots go to `screenshots` instead, even if they have a date.
-Audio goes to `audio`, and everything that isn't a photo, video or audio goes to `files`.
-That includes a few rare formats exiftool doesn't recognize as media, e.g. MIDI.
+Other files go to directories by their kind:
+
+-   `audio`: audio
+-   `pdfs`: PDFs
+-   `documents`: text documents, spreadsheets and presentations (`.rtf`, `.doc`, `.docx`, `.odt`, `.pages`, `.xls`, `.xlsx`, `.ods`, `.numbers`, `.ppt`, `.pptx`, `.odp`)
+-   `texts`: `.txt` and `.md`
+-   `files`: everything else, including a few rare formats exiftool doesn't recognize as media, e.g. MIDI
+
+What to expect:
 
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).

@@ -142,6 +142,8 @@ def test_separates_audio_and_other_files(tmp_path: Path, make_photo: MakePhoto) 
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     (tmp_path / "song.mp3").write_bytes(b"ID3\x03\x00\x00\x00\x00\x00\x00" + bytes(64))
     (tmp_path / "notes.txt").write_text("hello")
+    (tmp_path / "letter.rtf").write_text("{\\rtf1 hello}")
+    (tmp_path / "book.PDF").write_text("%PDF-1.4\n%%EOF\n")
     (tmp_path / "blob.bin").write_bytes(bytes([0, 1, 2, 3]) * 100)
 
     result = run(str(tmp_path))
@@ -150,7 +152,9 @@ def test_separates_audio_and_other_files(tmp_path: Path, make_photo: MakePhoto) 
     assert tree(tmp_path) == {
         "2024-05-01/a.jpg",
         "audio/song.mp3",
-        "files/notes.txt",
+        "texts/notes.txt",
+        "documents/letter.rtf",
+        "pdfs/book.PDF",
         "files/blob.bin",
     }
 
