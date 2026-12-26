@@ -73,7 +73,9 @@ def fake_xattr(script: str) -> tuple[str, ...]:
 
 
 def test_read_apps_covers_all_batches(monkeypatch: pytest.MonkeyPatch) -> None:
-    script = f'[ $# -le 2 ] && for f; do printf "%s: {SIGNAL}\\n" "$f"; done'
+    # Prints nothing for any other split into batches, so read_apps() raises
+    echo = f'for f; do printf "%s: {SIGNAL}\\n" "$f"; done'
+    script = f'case "$*" in "a b"|c) {echo};; esac'
     monkeypatch.setattr(quarantine, "COMMAND", fake_xattr(script))
     monkeypatch.setattr(quarantine, "BATCH_SIZE", 2)
     paths = [Path("a"), Path("b"), Path("c")]
