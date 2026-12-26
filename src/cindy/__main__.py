@@ -25,10 +25,10 @@ from cindy.touchid import NotConfirmedError, confirm
 def main(images_dir: Path, *, force: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Screenshots, screen recordings, memes, audio and other files go to directories of
-    their own, and so do empty or damaged files of any kind. Works in the current
-    directory by default. If there's any other problem, e.g. a file can't be read,
-    nothing is moved.
+    Screenshots, screen recordings, memes, files from chat apps, audio and other files
+    go to directories of their own, and so do empty or damaged files of any kind.
+    Works in the current directory by default. If there's any other problem, e.g. a
+    file can't be read, nothing is moved.
 
     Refuses to work outside of directories meant for photos, unless forced.
     """
@@ -51,7 +51,7 @@ def main(images_dir: Path, *, force: bool) -> None:
         target = move.target.relative_to(images_dir)
         click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
         try:
-            move.target.parent.mkdir(exist_ok=True)
+            move.target.parent.mkdir(parents=True, exist_ok=True)
             move.source.rename(move.target)
         except OSError as e:
             raise click.ClickException(
@@ -100,19 +100,28 @@ def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
     """Find moves that would overwrite something or can't be done"""
     conflicts: list[Problem] = []
     for move in moves:
-        directory = move.target.parent
-        if not os.path.lexists(directory):
-            continue
-        if not directory.is_dir():
-            conflicts.append(
-                Problem(move.source, f"{directory.name} is not a directory")
-            )
-        elif not os.access(directory, os.W_OK | os.X_OK):
-            conflicts.append(Problem(move.source, f"{directory.name} is not writable"))
-        elif os.path.lexists(move.target):
-            target = f"{directory.name}/{move.target.name}"
-            conflicts.append(Problem(move.source, f"{target} already exists"))
+        conflict = find_conflict(move)
+        if conflict:
+            conflicts.append(Problem(move.source, conflict))
     return conflicts
+
+
+def find_conflict(move: Move) -> str | None:
+    """Explain why the move can't be done, or return None if it can"""
+    base = move.source.parent
+    target = move.target.relative_to(base)
+    # Outermost first, leaving out the last one, which is the base itself
+    for relative in reversed(target.parents[:-1]):
+        directory = base / relative
+        if not os.path.lexists(directory):
+            return None
+        if not directory.is_dir():
+            return f"{relative} is not a directory"
+        if not os.access(directory, os.W_OK | os.X_OK):
+            return f"{relative} is not writable"
+    if os.path.lexists(move.target):
+        return f"{target} already exists"
+    return None
 
 
 if __name__ == "__main__":

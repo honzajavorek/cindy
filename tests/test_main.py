@@ -194,6 +194,83 @@ def test_file_named_as_directory_for_others(
     assert tree(tmp_path) == {"a.jpg", "song.mp3", name}
 
 
+CHAT = "signal-2026-07-31-204113.jpg"
+
+
+def test_sorts_chats_into_nested_directories(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo(CHAT)
+    make_photo("photo_2026-03-13 20.50.57.jpg")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        f"chats/2026-07-31/{CHAT}",
+        "chats/2026-03-13/photo_2026-03-13 20.50.57.jpg",
+    }
+    assert f"Moving {CHAT} to chats/2026-07-31/{CHAT}, using the file name" in (
+        result.output
+    )
+
+
+@pytest.mark.parametrize("blocker", ["chats", "chats/2026-07-31"])
+def test_file_in_place_of_chats_directory(
+    blocker: str, tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo(CHAT)
+    path = tmp_path / blocker
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("hello")
+    before = tree(tmp_path)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert f"Problem with {CHAT}: {blocker} is not a directory\n" in result.output
+    assert tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("locked", ["chats", "chats/2026-07-31"])
+def test_chats_directory_is_not_writable(
+    locked: str, tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo(CHAT)
+    path = tmp_path / locked
+    path.mkdir(parents=True)
+    path.chmod(0o555)
+
+    try:
+        result = run(str(tmp_path))
+    finally:
+        path.chmod(0o755)
+
+    assert result.exit_code == 1
+    assert f"Problem with {CHAT}: {locked} is not writable\n" in result.output
+    assert tree(tmp_path) == {"a.jpg", CHAT}
+
+
+def test_never_overwrites_chats(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo(CHAT)
+    existing = tmp_path / "chats" / "2026-07-31" / CHAT
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(JPEG)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert (
+        f"Problem with {CHAT}: chats/2026-07-31/{CHAT} already exists\n"
+        in result.output
+    )
+    assert tree(tmp_path) == {"a.jpg", CHAT, f"chats/2026-07-31/{CHAT}"}
+    assert existing.read_bytes() == JPEG
+
+
 def test_leaves_some_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
     (tmp_path / "album").mkdir()
     (tmp_path / "empty").mkdir()

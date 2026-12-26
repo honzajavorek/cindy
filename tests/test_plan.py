@@ -326,3 +326,73 @@ def test_reports_every_failure() -> None:
         Problem(Path("bad.jpg"), "Could not parse date '2024:13:45 99:00:00'"),
     )
     assert [move.source for move in plan.moves] == [Path("good.jpg")]
+
+
+@pytest.mark.parametrize("mime_type", ["image/jpeg", "video/mp4"])
+@pytest.mark.parametrize(
+    ("name", "day"),
+    [
+        ("photo_2026-03-13 20.50.57.jpeg", "2026-03-13"),
+        ("photo_2026-03-29 19.25.55 (1).jpeg", "2026-03-29"),
+        ("signal-2026-07-31-204113.jpeg", "2026-07-31"),
+        ("WhatsApp Image 2026-03-30 at 20.19.34.jpeg", "2026-03-30"),
+    ],
+)
+def test_undated_chat_file_moves_to_chats(mime_type: str, name: str, day: str) -> None:
+    path = Path("photos") / name
+
+    assert plan_moves({path: {"MIMEType": mime_type}}) == Plan(
+        moves=(Move(path, Path("photos/chats") / day / name, "the file name"),),
+        skipped=(),
+        failures=(),
+    )
+
+
+def test_dated_chat_file_moves_to_its_date() -> None:
+    name = "signal-2026-07-31-204113.jpeg"
+
+    plan = plan_moves({Path(name): PHOTO})
+
+    assert [move.target for move in plan.moves] == [Path("2024-05-01") / name]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "photo_2026-03-13.jpeg",
+        "photo_2026-03-13 20.50.jpeg",
+        "photo_2026-3-13 20.50.57.jpeg",
+        "photo_2026-03-13 20.50.57 edited.jpeg",
+        "my photo_2026-03-13 20.50.57.jpeg",
+        "signal-2026-07-31-2041.jpeg",
+        "signal-2026-07-31-204113-edited.jpeg",
+        "WhatsApp Image 2026-03-30.jpeg",
+        "WhatsApp Image 2026-03-30 at 20.19.jpeg",
+    ],
+)
+def test_similar_undated_files_are_not_chats(name: str) -> None:
+    path = Path(name)
+
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
+
+    assert plan.skipped == (Problem(path, "no date taken"),)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "photo_2026-02-30 20.50.57.jpeg",
+        "signal-2026-13-31-204113.jpeg",
+        "WhatsApp Image 2026-03-30 at 25.19.34.jpeg",
+    ],
+)
+def test_chat_name_with_impossible_date_is_a_problem(name: str) -> None:
+    path = Path(name)
+
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
+
+    assert plan == Plan(
+        moves=(),
+        skipped=(),
+        failures=(Problem(path, "impossible date in the file name"),),
+    )

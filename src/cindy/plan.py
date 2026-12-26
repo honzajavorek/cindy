@@ -3,7 +3,7 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import tzinfo
+from datetime import date, datetime, tzinfo
 from pathlib import Path
 
 from cindy.dates import find_date_taken
@@ -11,6 +11,7 @@ from cindy.dates import find_date_taken
 SCREENSHOTS_DIR = "screenshots"
 RECORDINGS_DIR = "recordings"
 MEMES_DIR = "memes"
+CHATS_DIR = "chats"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
@@ -58,6 +59,18 @@ SCREEN_RECORDING_NAME = re.compile(
 # Videos downloaded by yt-dlp, named by the uploader or with an ID in brackets
 DOWNLOADED_VIDEO_NAME = re.compile(r"Video by ")
 DOWNLOADED_VIDEO_ID = re.compile(r"\[(?:[A-Za-z0-9_-]{11}|[0-9]+)\]$")
+
+# Files saved from chat apps, named by when they were sent or saved
+CHAT_NAMES = (
+    # Telegram
+    re.compile(r"photo_(\d{4}-\d{2}-\d{2}) (\d{2}\.\d{2}\.\d{2})(?: \(\d+\))?"),
+    # Signal
+    re.compile(r"signal-(\d{4}-\d{2}-\d{2})-(\d{6})(?: \(\d+\))?"),
+    # WhatsApp
+    re.compile(
+        r"WhatsApp Image (\d{4}-\d{2}-\d{2}) at (\d{2}\.\d{2}\.\d{2})(?: \(\d+\))?"
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,17 +139,18 @@ def plan_moves(
             taken = find_date_taken(
                 metadata, is_video=kind == "video", timezone=timezone
             )
+            move = (
+                move_into(taken.day.isoformat(), path, taken.origin)
+                if taken
+                else move_undated(path, kind)
+            )
         except ValueError as e:
             failures.append(Problem(path, str(e)))
             continue
-        if taken is None:
-            if kind == "video" and is_meme_name(path):
-                moves.append(move_into(MEMES_DIR, path, "the file name"))
-            else:
-                skipped.append(Problem(path, "no date taken"))
-            continue
-
-        moves.append(move_into(taken.day.isoformat(), path, taken.origin))
+        if move:
+            moves.append(move)
+        else:
+            skipped.append(Problem(path, "no date taken"))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
 
@@ -149,6 +163,30 @@ def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | N
             return move_into(SCREENSHOTS_DIR, path, reason)
     elif SCREEN_RECORDING_NAME.match(path.name):
         return move_into(RECORDINGS_DIR, path, "the file name")
+    return None
+
+
+def move_undated(path: Path, kind: str) -> Move | None:
+    """Move a meme or a file from a chat app, which have no date taken"""
+    if kind == "video" and is_meme_name(path):
+        return move_into(MEMES_DIR, path, "the file name")
+    day = find_chat_day(path)
+    if day:
+        return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
+    return None
+
+
+def find_chat_day(path: Path) -> date | None:
+    """Read the day from the name a chat app gave the file, or return None"""
+    for pattern in CHAT_NAMES:
+        match = pattern.fullmatch(path.stem)
+        if match:
+            digits = "".join(filter(str.isdigit, "".join(match.groups())))
+            try:
+                # Only checks the date and takes the day, there's no time zone
+                return datetime.strptime(digits, "%Y%m%d%H%M%S").date()  # noqa: DTZ007
+            except ValueError as e:
+                raise ValueError("impossible date in the file name") from e
     return None
 
 
