@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import sys
@@ -93,6 +94,19 @@ def test_read_apps_without_xattr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(quarantine, "COMMAND", ("cindy-no-such-command",))
 
     assert read_apps([Path("a.jpg")]) == {}
+
+
+def test_read_apps_ignores_xattr_on_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = tmp_path / "xattr"
+    other.write_text("#!/bin/sh\necho Another program\n")
+    other.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    path = tmp_path / "a.jpg"
+    path.touch()
+
+    assert read_apps([path]) == {}
 
 
 @pytest.mark.skipif(

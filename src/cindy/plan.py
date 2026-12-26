@@ -52,6 +52,7 @@ SCREENSHOT_NAMES = (
     re.compile(r"Townscaper \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\b"),
 )
 
+# Unlike in names of screenshots, macOS pads the hour here
 SCREEN_RECORDING_NAME = re.compile(
     r"Screen Recording \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\b"
 )

@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from itertools import batched
 from pathlib import Path
 
-# Part of macOS
-COMMAND = ("xattr",)
+# Part of macOS. The full path, so that another xattr on the path isn't picked
+COMMAND = ("/usr/bin/xattr",)
 
 ATTRIBUTE = "com.apple.quarantine"
 
