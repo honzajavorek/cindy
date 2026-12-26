@@ -25,9 +25,10 @@ from cindy.touchid import NotConfirmedError, confirm
 def main(images_dir: Path, *, force: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Screenshots, audio and other files go to directories of their own, and so do empty
-    or damaged files of any kind. Works in the current directory by default. If there's
-    any other problem, e.g. a file can't be read, nothing is moved.
+    Screenshots, screen recordings, memes, audio and other files go to directories of
+    their own, and so do empty or damaged files of any kind. Works in the current
+    directory by default. If there's any other problem, e.g. a file can't be read,
+    nothing is moved.
 
     Refuses to work outside of directories meant for photos, unless forced.
     """

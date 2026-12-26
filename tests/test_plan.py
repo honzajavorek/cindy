@@ -181,7 +181,7 @@ def test_dated_video_with_meme_name_moves_to_its_date(name: str) -> None:
     "name",
     [
         "Video 1.mp4",
-        "My video by someone.mp4",
+        "My Video by someone.mp4",
         "Clip [aB3dE6gH9j].mp4",
         "Clip [aB3dE6gH9jK] copy.mp4",
         "Clip aB3dE6gH9jK.mp4",
