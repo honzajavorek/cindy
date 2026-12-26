@@ -1,6 +1,6 @@
 # Chats, memes and recordings go to their own directories
 
-**Status:** waiting for approval
+**Status:** approved
 
 ## Why
 
