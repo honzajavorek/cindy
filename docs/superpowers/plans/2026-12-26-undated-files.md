@@ -18,7 +18,7 @@ Each task starts with failing tests, updates the README where behavior changes, 
 ## 2. Memes by name
 **Implementer:** cheap
 
-- [x] Undated videos go to `memes/` if they're named `Video by …`, or end with `[De1wBLjy3yu]` or `[1439573054439059]`.
+- [x] Undated videos go to `memes/` if they're named `Video by …`, or end with `[aB3dE6gH9jK]` or `[1000000000000001]`.
 - [x] Tests: a dated video with such a name still goes to its date, and an image with such a name isn't a meme.
 
 ## 3. Chats by the date in the name
