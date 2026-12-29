@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +8,7 @@ import pytest
 from cindy import photos
 from cindy.photos import (
     Job,
+    Library,
     PhotosError,
     Result,
     download,
@@ -33,6 +33,7 @@ FAKE = (
 
 REFUSED = {"result": "refused"}
 DONE = {"id": "A1", "index": 0, "result": "done"}
+LEFT_OUT = {"audio": 0, "undeletable": 0}
 
 
 def lines(*objects: object) -> str:
@@ -51,6 +52,11 @@ def item_dict(**changes: object) -> dict[str, object]:
 
 def job(index: int = 0, name: str = "IMG_1234.HEIC") -> Job:
     return Job("A1", index, name, 1, 1000, "/x/IMG_1234.HEIC")
+
+
+def resource_list(**changes: object) -> str:
+    resource = {"index": 0, "kind": 1, "name": "a", "size": 1} | changes
+    return lines({"disk": "/"}, item_dict(resources=[resource]), LEFT_OUT)
 
 
 @pytest.fixture
@@ -82,9 +88,10 @@ def test_parse_list() -> None:
                 {"index": 1, "kind": 99, "name": "x.bin", "size": None},
             ]
         ),
+        {"audio": 2, "undeletable": 3},
     )
 
-    assert parse_list(output) == (
+    assert parse_list(output) == Library(
         "/Volumes/Disk",
         (
             Item(
@@ -97,11 +104,19 @@ def test_parse_list() -> None:
                 ),
             ),
         ),
+        audio=2,
+        undeletable=3,
     )
 
 
 def test_parse_list_of_empty_library() -> None:
-    assert parse_list(lines({"disk": "/"})) == ("/", ())
+    output = lines({"disk": "/"}, LEFT_OUT)
+
+    assert parse_list(output) == Library("/", (), audio=0, undeletable=0)
+
+
+def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
+    assert parse_list(resource_list()).items[0].resources == (Resource(0, 1, "a", 1),)
 
 
 @pytest.mark.parametrize(
@@ -112,31 +127,24 @@ def test_parse_list_of_empty_library() -> None:
         lines([1, 2]),
         lines({"disk": "/", "extra": 1}),
         lines({"disk": 1}),
-        lines({"disk": "/"}, {"disk": "/"}),
-        lines({"disk": "/"}, item_dict(extra=1)),
-        lines({"disk": "/"}, item_dict(id=1)),
-        lines({"disk": "/"}, item_dict(taken="yesterday")),
-        lines({"disk": "/"}, item_dict(changed="2031-05-21T11:00:00.000")),
-        lines({"disk": "/"}, item_dict(resources="none")),
-        lines({"disk": "/"}, item_dict(resources=[7])),
-        lines(
-            {"disk": "/"},
-            item_dict(resources=[{"index": True, "kind": 1, "name": "a", "size": 1}]),
-        ),
-        lines(
-            {"disk": "/"},
-            item_dict(resources=[{"index": 0, "kind": 1, "name": "a", "size": "1"}]),
-        ),
-        lines(
-            {"disk": "/"},
-            item_dict(
-                resources=[{"index": 0, "kind": "1", "name": "a", "size": 1, "x": 1}]
-            ),
-        ),
-        lines(
-            {"disk": "/"},
-            item_dict(resources=[{"index": 0, "kind": 1, "name": 2, "size": 1}]),
-        ),
+        lines({"disk": "/"}),
+        lines({"disk": "/"}, item_dict()),
+        lines({"disk": "/"}, {"disk": "/"}, LEFT_OUT),
+        lines({"disk": "/"}, LEFT_OUT, item_dict()),
+        lines({"disk": "/"}, {"audio": 0}),
+        lines({"disk": "/"}, {"audio": "0", "undeletable": 0}),
+        lines({"disk": "/"}, {"audio": 0, "undeletable": None}),
+        lines({"disk": "/"}, item_dict(extra=1), LEFT_OUT),
+        lines({"disk": "/"}, item_dict(id=1), LEFT_OUT),
+        lines({"disk": "/"}, item_dict(taken="yesterday"), LEFT_OUT),
+        lines({"disk": "/"}, item_dict(changed="2031-05-21T11:00:00.000"), LEFT_OUT),
+        lines({"disk": "/"}, item_dict(resources="none"), LEFT_OUT),
+        lines({"disk": "/"}, item_dict(resources=[7]), LEFT_OUT),
+        resource_list(index=True),
+        resource_list(size="1"),
+        resource_list(kind="1"),
+        resource_list(name=2),
+        resource_list(x=1),
     ],
 )
 def test_parse_list_rejects_unexpected_lines(output: str) -> None:
@@ -210,12 +218,12 @@ def test_parse_trash_refused() -> None:
 
 
 def test_read_library(fake: Path) -> None:
-    (fake / "list").write_text(lines({"disk": "/"}, item_dict()))
+    (fake / "list").write_text(lines({"disk": "/"}, item_dict(), LEFT_OUT))
 
-    disk, items = read_library()
+    library = read_library()
 
-    assert disk == "/"
-    assert [item.id for item in items] == ["A1"]
+    assert library.disk == "/"
+    assert [item.id for item in library.items] == ["A1"]
 
 
 def test_read_library_refused(fake: Path) -> None:
@@ -317,23 +325,52 @@ def test_download_gets_more_results_than_jobs(fake: Path) -> None:
         list(download([job()]))
 
 
+def test_download_yields_results_as_they_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The second result comes only once the first one has been received
+    script = (
+        'cat > /dev/null; head -n 1 "$0/download"; '
+        'for _ in $(seq 100); do [ -e "$0/go" ] && break; sleep 0.05; done; '
+        '[ -e "$0/go" ] || exit 1; tail -n 1 "$0/download"'
+    )
+    monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script, str(tmp_path)))
+    (tmp_path / "download").write_text(lines(DONE, DONE | {"index": 1}))
+    results = download([job(0), job(1)])
+
+    assert next(results).index == 0
+    (tmp_path / "go").touch()
+    assert [result.index for result in results] == [1]
+
+
 def test_download_stops_the_script_when_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    directory = tmp_path / "fake"
-    directory.mkdir()
     # Like the real script between files: it goes on, until it's stopped
-    script = 'echo $$ > "$0/pid"; cat > "$0/input"; cat "$0/$1"; exec sleep 60'
-    monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script, str(directory)))
-    (directory / "download").write_text(lines(DONE))
+    script = (
+        "sleep 10 & trap 'kill $!; touch \"$0/terminated\"; exit' TERM; "
+        'cat > /dev/null; cat "$0/download"; wait'
+    )
+    monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script, str(tmp_path)))
+    (tmp_path / "download").write_text(lines(DONE))
     results = download([job(0), job(1)])
 
     assert next(results) == Result("A1", 0, "done", None)
     results.close()
 
-    pid = int((directory / "pid").read_text())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert (tmp_path / "terminated").exists()
+
+
+def test_download_with_a_lot_of_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    # More than a pipe holds, written before any result
+    script = (
+        "cat > /dev/null; head -c 200000 /dev/zero | tr '\\0' x >&2; "
+        "echo ' the end' >&2; exit 1"
+    )
+    monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script))
+
+    with pytest.raises(PhotosError, match="x the end"):
+        list(download([job()]))
 
 
 def test_swift_script_compiles() -> None:

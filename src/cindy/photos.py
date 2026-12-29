@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import tempfile
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,6 +24,19 @@ REFUSED = (
 
 class PhotosError(Exception):
     """Apple Photos can't be read or changed, or the script answered unexpectedly"""
+
+
+@dataclass(frozen=True, slots=True)
+class Library:
+    """What's in Apple Photos, and on which disk
+
+    Audio and items which can't be deleted are left out, only counted.
+    """
+
+    disk: str
+    items: tuple[Item, ...]
+    audio: int
+    undeletable: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,13 +80,21 @@ def job_input(jobs: Iterable[Job]) -> str:
     return "".join(f"{job_line(job)}\n" for job in jobs)
 
 
-def parse_list(output: str) -> tuple[str, tuple[Item, ...]]:
-    """Read the disk of the library, then the items"""
+def parse_list(output: str) -> Library:
+    """Read the disk of the library, the items, then the counts of left out ones"""
     lines = output.splitlines()
     if not lines:
         raise PhotosError("Photos printed nothing")
     disk = _str(_fields(_line(lines[0]), frozenset({"disk"}))["disk"])
-    return disk, tuple(_item(_line(line)) for line in lines[1:])
+    if len(lines) == 1:
+        raise PhotosError("Photos didn't finish listing")
+    left_out = _fields(_line(lines[-1]), frozenset({"audio", "undeletable"}))
+    return Library(
+        disk,
+        tuple(_item(_line(line)) for line in lines[1:-1]),
+        _int(left_out["audio"]),
+        _int(left_out["undeletable"]),
+    )
 
 
 def parse_result(line: str, job: Job) -> Result:
@@ -106,8 +128,8 @@ def parse_trash(output: str) -> bool:
     return status == "done"
 
 
-def read_library() -> tuple[str, tuple[Item, ...]]:
-    """Read the disk of the library and all photos and videos which can be deleted"""
+def read_library() -> Library:
+    """Read all photos and videos which can be deleted"""
     result = subprocess.run(  # noqa: S603
         [*COMMAND, "list"],
         stdin=subprocess.DEVNULL,
@@ -125,17 +147,18 @@ def download(jobs: Iterable[Job]) -> Generator[Result]:
     Stopping the iteration stops the script.
     """
     job_list = tuple(jobs)
+    # A file, because a pipe nobody reads would fill up and block the script
+    errors = tempfile.TemporaryFile("w+", encoding="utf-8")  # noqa: SIM115
     process = subprocess.Popen(  # noqa: S603
         [*COMMAND, "download"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=errors,
         text=True,
         encoding="utf-8",
     )
     stdin = cast("IO[str]", process.stdin)
     stdout = cast("IO[str]", process.stdout)
-    stderr = cast("IO[str]", process.stderr)
     # The script reads all jobs before it downloads anything, so this can't block
     stdin.write(job_input(job_list))
     stdin.close()
@@ -152,7 +175,8 @@ def download(jobs: Iterable[Job]) -> Generator[Result]:
                 stopped = True
                 break
         process.wait()
-        _check_exit(process.returncode, stderr.read())
+        errors.seek(0)
+        _check_exit(process.returncode, errors.read())
         if not stopped and results < len(job_list):
             raise PhotosError(
                 f"Photos stopped after {results} of {len(job_list)} files"
@@ -162,7 +186,7 @@ def download(jobs: Iterable[Job]) -> Generator[Result]:
             process.terminate()
         process.wait()
         stdout.close()
-        stderr.close()
+        errors.close()
 
 
 def trash(ids: Iterable[str]) -> bool:

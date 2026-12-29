@@ -2,7 +2,8 @@
 // and exits with an error if anything unexpected happens.
 //
 //   list      {"disk": path}, then {"id", "taken", "changed", "resources":
-//             [{"index", "kind", "name", "size" (or null)}]} of each item
+//             [{"index", "kind", "name", "size" (or null)}]} of each item, and
+//             last {"audio", "undeletable"}: counts of the items left out
 //   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
 //             prints {"id", "index", "result": "done" | "failed" | "no space",
 //             "reason" (only if failed)} of each. Stops after "no space".
@@ -154,10 +155,7 @@ func list() {
             "resources": resources,
         ])
     }
-    if audio > 0 || undeletable > 0 {
-        let message = "left out: \(audio) audio, \(undeletable) which can't be deleted\n"
-        FileHandle.standardError.write(Data(message.utf8))
-    }
+    emit(["audio": audio, "undeletable": undeletable])
 }
 
 /// One file being downloaded. PhotoKit calls back on its own queue, hence the lock
@@ -225,11 +223,12 @@ final class Transfer: @unchecked Sendable {
         {
             end(.noSpace)
         }
-        checkedAt = max(received, fetched)
+        checkedAt = received + fetched
     }
 
     private func checkSpaceIfDue() {
-        if max(received, fetched) - checkedAt >= checkEvery {
+        // Their sum grows with either, even if one runs far ahead of the other
+        if received + fetched - checkedAt >= checkEvery {
             checkSpace()
         }
     }
