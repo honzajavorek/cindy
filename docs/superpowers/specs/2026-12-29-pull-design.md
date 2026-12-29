@@ -1,0 +1,75 @@
+# Pull photos from Apple Photos
+
+**Status:** draft
+
+## Why
+
+The author gets photos from an iPhone by selecting 200 at a time, sending them by AirDrop, and deleting them on the phone. iCloud Photos already brings them to the Mac. Cindy can download them to a directory and move them to Recently Deleted, without anyone opening the Photos app.
+
+## What
+
+```bash
+$ cindy pull ~/Pictures/foto/unsorted
+$ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
+```
+
+1. **Choose:** photos and videos taken in the last `--since-days-ago` days, 30 by default. Cindy also says how many older ones it leaves alone, and when the newest one was taken, so that it's visible if the phone hasn't uploaded everything yet.
+2. **Download:** oldest first, straight to the directory, which must exist.
+   - Files have the bytes Apple Photos has, nothing is converted.
+   - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
+   - If the photo was edited, both versions are downloaded, the other one as `IMG_1234 (edited).HEIC`. If it's a Live Photo, so is its video.
+   - Dates created and modified are set to when the photo was taken.
+3. **Trash:** once downloading ends, Cindy asks for Touch ID, saying how many items it's about to trash. Then macOS shows its own confirmation. The items go to Recently Deleted on all devices, where Apple keeps them for about 30 days.
+
+`--dry-run` stops after the first step, and shows the number of items, their total size and the range of dates.
+
+The rule about `foto` in the path doesn't apply and there's no `--force`, because pulling only adds files.
+
+## Never lose a photo
+
+Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing for each item instead:
+
+- Each file is downloaded under a hidden temporary name in the same directory. It gets its real name only if its size is what Apple Photos says it should be. The rename never overwrites anything.
+- An item is done only when all its files are. Otherwise it stays in Apple Photos, Cindy lists it as a problem, and goes on with the next one. In the end, Cindy exits with an error.
+- An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
+- Before trashing, Cindy checks again that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
+- Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
+- If the user declines Touch ID or the confirmation of macOS, everything stays in both places.
+
+## Disk space
+
+Cindy never lets free space drop to 1 GB. It checks before each file, counting with its size, and regularly while downloading. When there's not enough space, it stops downloading, and offers to trash the items which are done. That way a large library can be pulled in several rounds.
+
+## Good to know
+
+Tried on macOS 27.3 with a real library, only reading from it:
+
+- PhotoKit downloads originals which are only in iCloud. Out of 12 photos, all had the expected size, and the 3 checked had the date with the time zone, camera and location inside.
+- The size and the name of each file are known before downloading. The size needs macOS 27.
+- Access to Photos belongs to the app where the terminal runs, e.g. Ghostty or Herdr Core. It's off until the user allows it in System Settings → Privacy & Security → Photos. Cindy has to say so if it's refused.
+- Previews (`PHImageManager`) come back empty in a command line program, so Cindy doesn't use them.
+
+Not tried yet: moving items to Recently Deleted from a command line program, videos, and edited photos.
+
+## Not now
+
+- Hidden photos, shared albums, and items the user isn't allowed to delete. Cindy leaves them alone.
+- Skipping favorites.
+- Running on its own on a schedule: trashing needs the user anyway.
+- Sorting right after pulling. Run `cindy` on the directory.
+
+## Approaches
+
+- **PhotoKit in a Swift script (picked):** the official way, works with originals which are only in iCloud, and can trash them. Cindy already has a Swift script for Touch ID.
+- **Image Capture over a cable:** no iCloud needed, but it needs the cable.
+- **osxphotos:** reads the database of the Photos app directly, so new versions of macOS break it. Its support for macOS 27 was only experimental when we looked.
+- **icloudpd:** imitates the iCloud website, and its users report problems with logging in.
+
+## How
+
+- `photos.swift` talks to Apple Photos and does nothing else: it lists items as JSON, downloads files to paths it's given while watching free space, and trashes items by their IDs.
+- `photos.py` runs the script and strictly parses what it prints.
+- `pull.py` is pure: chooses items by date, decides which files to download and how to name them, and which items are safe to trash.
+- `__main__.py` adds the command. `touchid.py`, `trash.py` and `number_path()` are reused.
+- Tests replace the script with a fake one, so they never touch the real library. The real script is only type-checked, as `touchid.swift` is. Downloading and trashing are tried by hand.
+- `AGENTS.md` gets the exception from all or nothing, `README.md` the new command.
