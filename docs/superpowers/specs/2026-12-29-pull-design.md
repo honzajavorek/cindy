@@ -1,6 +1,6 @@
 # Pull photos from Apple Photos
 
-**Status:** draft
+**Status:** approved
 
 ## Why
 
@@ -38,7 +38,9 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 
 ## Disk space
 
-Cindy never lets free space drop to 1 GB. It checks before each file, counting with its size, and regularly while downloading. When there's not enough space, it stops downloading, and offers to trash the items which are done. That way a large library can be pulled in several rounds.
+Cindy never lets free space drop to 1 GB, neither on the disk with the directory, nor on the one with the Photos library, where macOS may keep what it downloads. It checks both before each file, counting with its size, and regularly while downloading. When there's not enough space, it stops downloading, and offers to trash the items which are done. That way a large library can be pulled in several rounds.
+
+A large old library is best pulled to an external drive, raising `--since-days-ago` step by step, so that each round ends with trashing. Photos stay in Recently Deleted for about 30 days, which leaves time to compare them with other copies.
 
 ## Good to know
 
