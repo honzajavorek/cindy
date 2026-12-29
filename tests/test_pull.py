@@ -1,0 +1,235 @@
+import unicodedata
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from cindy.pull import (
+    Download,
+    Item,
+    Problem,
+    Resource,
+    ResourceKind,
+    choose_items,
+    choose_name,
+    find_trashable,
+    plan_downloads,
+)
+
+NOW = datetime(2031, 5, 20, 12, 0, tzinfo=UTC)
+
+PHOTO = Resource(0, ResourceKind.PHOTO, "IMG_1234.HEIC", 1000)
+VIDEO = Resource(0, ResourceKind.VIDEO, "IMG_2345.MOV", 2000)
+
+
+def item(*resources: Resource, item_id: str = "A1", days_old: float = 1) -> Item:
+    taken = NOW - timedelta(days=days_old)
+    return Item(item_id, taken, taken, resources or (PHOTO,))
+
+
+def resource(
+    kind: int, name: str = "x.bin", size: int | None = 10, index: int = 1
+) -> Resource:
+    return Resource(index, kind, name, size)
+
+
+def test_choose_items_takes_recent_ones_oldest_first() -> None:
+    newest = item(item_id="newest", days_old=1)
+    oldest = item(item_id="oldest", days_old=20)
+    old = item(item_id="old", days_old=31)
+    ancient = item(item_id="ancient", days_old=900)
+
+    assert choose_items([newest, old, oldest, ancient], NOW, 30) == (
+        (oldest, newest),
+        2,
+    )
+
+
+def test_choose_items_takes_the_item_exactly_that_old() -> None:
+    exact = item(item_id="exact", days_old=30)
+    older = replace(exact, id="older", taken=exact.taken - timedelta(seconds=1))
+
+    assert choose_items([exact, older], NOW, 30) == ((exact,), 1)
+
+
+def test_choose_items_of_nothing() -> None:
+    assert choose_items([], NOW, 30) == ((), 0)
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        (PHOTO,),
+        (VIDEO,),
+        (PHOTO, resource(ResourceKind.AUDIO, "IMG_1234.M4A")),
+        (PHOTO, resource(ResourceKind.ALTERNATE_PHOTO, "IMG_1234.DNG")),
+        (PHOTO, resource(ResourceKind.PAIRED_VIDEO, "IMG_1234.MOV")),
+    ],
+)
+def test_plan_downloads_originals_under_their_names(
+    resources: tuple[Resource, ...],
+) -> None:
+    photo = item(*resources)
+
+    assert plan_downloads(photo) == tuple(
+        Download(photo, each, each.name) for each in resources
+    )
+
+
+def test_plan_downloads_names_edited_versions_after_the_originals() -> None:
+    originals = (PHOTO, resource(ResourceKind.PAIRED_VIDEO, "IMG_1234.MOV"))
+    edited = (
+        resource(ResourceKind.FULL_SIZE_PHOTO, "FullSizeRender.jpeg", index=2),
+        resource(ResourceKind.FULL_SIZE_PAIRED_VIDEO, "FullSizeRender.mov", index=3),
+    )
+
+    downloads = plan_downloads(item(*originals, *edited))
+
+    assert isinstance(downloads, tuple)
+    assert [download.name for download in downloads] == [
+        "IMG_1234.HEIC",
+        "IMG_1234.MOV",
+        "IMG_1234 (edited).jpeg",
+        "IMG_1234 (edited).mov",
+    ]
+
+
+def test_plan_downloads_names_an_edited_video_after_the_original() -> None:
+    edited = resource(ResourceKind.FULL_SIZE_VIDEO, "FullSizeRender.mov")
+
+    downloads = plan_downloads(item(VIDEO, edited))
+
+    assert isinstance(downloads, tuple)
+    assert downloads[1].name == "IMG_2345 (edited).mov"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ResourceKind.ADJUSTMENT_DATA,
+        ResourceKind.ADJUSTMENT_DATA_ENVELOPE,
+        ResourceKind.ADJUSTMENT_BASE_PHOTO,
+        ResourceKind.ADJUSTMENT_BASE_PAIRED_VIDEO,
+        ResourceKind.ADJUSTMENT_BASE_VIDEO,
+    ],
+)
+def test_plan_downloads_leaves_out_adjustments(kind: ResourceKind) -> None:
+    # Its name and size don't matter, it isn't downloaded
+    photo = item(PHOTO, resource(kind, "", None))
+
+    assert plan_downloads(photo) == (Download(photo, PHOTO, PHOTO.name),)
+
+
+def test_kinds_have_the_values_of_photokit() -> None:
+    assert {kind.name: kind.value for kind in ResourceKind} == {
+        "PHOTO": 1,
+        "VIDEO": 2,
+        "AUDIO": 3,
+        "ALTERNATE_PHOTO": 4,
+        "FULL_SIZE_PHOTO": 5,
+        "FULL_SIZE_VIDEO": 6,
+        "ADJUSTMENT_DATA": 7,
+        "ADJUSTMENT_BASE_PHOTO": 8,
+        "PAIRED_VIDEO": 9,
+        "FULL_SIZE_PAIRED_VIDEO": 10,
+        "ADJUSTMENT_BASE_PAIRED_VIDEO": 11,
+        "ADJUSTMENT_BASE_VIDEO": 12,
+        "ADJUSTMENT_DATA_ENVELOPE": 16,
+        "PHOTO_PROXY": 19,
+    }
+
+
+@pytest.mark.parametrize(
+    ("resources", "reason"),
+    [
+        ((PHOTO, resource(ResourceKind.PHOTO_PROXY)), "unknown kind of file 19"),
+        ((PHOTO, resource(999)), "unknown kind of file 999"),
+        ((), "no photo or video"),
+        ((resource(ResourceKind.AUDIO),), "no photo or video"),
+        ((resource(ResourceKind.ADJUSTMENT_DATA),), "no photo or video"),
+        ((replace(PHOTO, size=None),), "unknown or zero size"),
+        ((replace(PHOTO, size=0),), "unknown or zero size"),
+        ((replace(PHOTO, name=""),), "unusable name ''"),
+        ((replace(PHOTO, name=".IMG.HEIC"),), "unusable name '.IMG.HEIC'"),
+        ((replace(PHOTO, name="a/IMG.HEIC"),), "unusable name 'a/IMG.HEIC'"),
+        (
+            (PHOTO, resource(ResourceKind.FULL_SIZE_PHOTO, "a/x.jpeg")),
+            "unusable name 'a/x.jpeg'",
+        ),
+        (
+            (PHOTO, resource(ResourceKind.FULL_SIZE_PHOTO, "FullSizeRender")),
+            "no extension of the edited version 'FullSizeRender'",
+        ),
+        (
+            (VIDEO, resource(ResourceKind.FULL_SIZE_PHOTO, "x.jpeg")),
+            "no single original of the edited version 'x.jpeg'",
+        ),
+        (
+            (
+                PHOTO,
+                replace(PHOTO, index=1, name="IMG_9999.HEIC"),
+                resource(ResourceKind.FULL_SIZE_PHOTO, "x.jpeg", index=2),
+            ),
+            "no single original of the edited version 'x.jpeg'",
+        ),
+    ],
+)
+def test_plan_downloads_problems(resources: tuple[Resource, ...], reason: str) -> None:
+    photo = replace(item(), resources=resources)
+
+    assert plan_downloads(photo) == Problem(photo, reason)
+
+
+@pytest.mark.parametrize(
+    ("name", "taken", "expected"),
+    [
+        ("IMG.HEIC", set(), "IMG.HEIC"),
+        ("IMG.HEIC", {"IMG.JPG"}, "IMG.HEIC"),
+        ("IMG.HEIC", {"IMG.HEIC"}, "IMG (2).HEIC"),
+        ("IMG.HEIC", {"img.heic", "IMG (2).heic"}, "IMG (3).HEIC"),
+        (
+            "ž.jpg",
+            {unicodedata.normalize("NFD", "Ž.JPG")},
+            "ž (2).jpg",
+        ),
+        # Where macOS keeps metadata on some disks, it would be overwritten
+        ("IMG.HEIC", {"._IMG.HEIC"}, "IMG (2).HEIC"),
+    ],
+)
+def test_choose_name(name: str, taken: set[str], expected: str) -> None:
+    assert choose_name(name, taken) == expected
+
+
+def test_choose_name_accepts_names_which_can_be_read_only_once() -> None:
+    assert choose_name("x.jpg", iter(["x (2).jpg", "x.jpg"])) == "x (3).jpg"
+
+
+def test_find_trashable_returns_unchanged_items() -> None:
+    first = item(item_id="first")
+    second = item(VIDEO, item_id="second")
+    another = item(item_id="another")
+
+    assert find_trashable([first, second], [another, second, first]) == (
+        first,
+        second,
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "B2"},
+        {"changed": NOW},
+        {"resources": ()},
+        {"resources": (PHOTO, resource(ResourceKind.FULL_SIZE_PHOTO))},
+        {"resources": (replace(PHOTO, size=1001),)},
+        {"resources": (replace(PHOTO, name="IMG_9999.HEIC"),)},
+    ],
+)
+def test_find_trashable_leaves_out_changed_and_missing_items(
+    changes: dict[str, object],
+) -> None:
+    done = item()
+    current = replace(done, **changes)  # type: ignore[arg-type]
+
+    assert find_trashable([done], [current]) == ()
