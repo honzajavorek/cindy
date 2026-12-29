@@ -1,0 +1,382 @@
+// Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
+// and exits with an error if anything unexpected happens.
+//
+//   list      {"disk": path}, then {"id", "taken", "changed", "resources":
+//             [{"index", "kind", "name", "size" (or null)}]} of each item
+//   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
+//             prints {"id", "index", "result": "done" | "failed" | "no space",
+//             "reason" (only if failed)} of each. Stops after "no space".
+//             Files which failed may stay incomplete.
+//   trash     reads IDs, one per line, prints {"result": "done" | "declined"}
+//
+// Any command prints only {"result": "refused"} if it has no access to Photos.
+import Foundation
+import Photos
+
+// Free space which must be left on both disks
+let margin = 1_000_000_000
+let checkEvery = 64_000_000
+let silenceLimit: TimeInterval = 120
+
+struct Job: Decodable {
+    let id: String
+    let index: Int
+    let name: String
+    let kind: Int
+    let size: Int
+    let path: String
+}
+
+enum Outcome: Equatable {
+    case done
+    case failed(String)
+    case noSpace
+}
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+func emit(_ object: [String: Any]) {
+    do {
+        var line = try JSONSerialization.data(
+            withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        line.append(0x0A)
+        // Unlike print(), doesn't keep lines in a buffer
+        try FileHandle.standardOutput.write(contentsOf: line)
+    } catch {
+        fail("can't print: \(error)")
+    }
+}
+
+func readLines() -> [String] {
+    var lines: [String] = []
+    while let line = readLine() {
+        lines.append(line)
+    }
+    return lines
+}
+
+func checkAccess() {
+    var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    if status == .notDetermined {
+        let answered = DispatchSemaphore(value: 0)
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { answer in
+            status = answer
+            answered.signal()
+        }
+        answered.wait()
+    }
+    if status != .authorized {
+        emit(["result": "refused"])
+        exit(0)
+    }
+}
+
+func libraryDisk() -> String {
+    // Not in the public headers
+    let selector = NSSelectorFromString("photoLibraryURL")
+    let library = PHPhotoLibrary.shared()
+    guard library.responds(to: selector),
+        let url = library.perform(selector)?.takeUnretainedValue() as? URL
+    else {
+        fail("can't find the Photos library")
+    }
+    do {
+        guard let disk = try url.resourceValues(forKeys: [.volumeURLKey]).volume else {
+            fail("can't find the disk of the Photos library")
+        }
+        return disk.path
+    } catch {
+        fail("can't find the disk of the Photos library: \(error)")
+    }
+}
+
+func freeSpace(_ path: String) -> Int {
+    do {
+        let attributes = try FileManager.default.attributesOfFileSystem(forPath: path)
+        guard let free = attributes[.systemFreeSize] as? Int else {
+            fail("unknown free space of \(path)")
+        }
+        return free
+    } catch {
+        fail("unknown free space of \(path): \(error)")
+    }
+}
+
+func fetchOptions() -> PHFetchOptions {
+    let options = PHFetchOptions()
+    options.includeAssetSourceTypes = .typeUserLibrary
+    options.includeAllBurstAssets = true
+    return options
+}
+
+func assets<T>(_ result: PHFetchResult<T>) -> [T] {
+    return (0..<result.count).map { result.object(at: $0) }
+}
+
+func list() {
+    emit(["disk": libraryDisk()])
+    let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    var audio = 0
+    var undeletable = 0
+    for asset in assets(PHAsset.fetchAssets(with: fetchOptions())) {
+        switch asset.mediaType {
+        case .image, .video:
+            break
+        case .audio:
+            audio += 1
+            continue
+        default:
+            fail("unknown media type \(asset.mediaType.rawValue)")
+        }
+        if !asset.canPerform(.delete) {
+            undeletable += 1
+            continue
+        }
+        guard let taken = asset.creationDate, let changed = asset.modificationDate else {
+            fail("an item without a date")
+        }
+        let resources = PHAssetResource.assetResources(for: asset).enumerated().map {
+            index, resource -> [String: Any] in
+            [
+                "index": index,
+                "kind": resource.type.rawValue,
+                "name": resource.filename ?? "",
+                "size": resource.dataSize as Any? ?? NSNull(),
+            ]
+        }
+        emit([
+            "id": asset.localIdentifier,
+            "taken": format.format(taken),
+            "changed": format.format(changed),
+            "resources": resources,
+        ])
+    }
+    if audio > 0 || undeletable > 0 {
+        let message = "left out: \(audio) audio, \(undeletable) which can't be deleted\n"
+        FileHandle.standardError.write(Data(message.utf8))
+    }
+}
+
+/// One file being downloaded. PhotoKit calls back on its own queue, hence the lock
+final class Transfer: @unchecked Sendable {
+    private let size: Int
+    private let file: Int32
+    private let directory: String
+    private let library: String
+
+    private let lock = NSLock()
+    private let finished = DispatchSemaphore(value: 0)
+    private var outcome: Outcome?
+    private var received = 0
+    // Bytes PhotoKit says it has, possibly before it gives any of them
+    private var fetched = 0
+    private var checkedAt = 0
+    private var heard = Date()
+
+    init(size: Int, file: Int32, directory: String, library: String) {
+        self.size = size
+        self.file = file
+        self.directory = directory
+        self.library = library
+    }
+
+    func run(_ resource: PHAssetResource) -> Outcome {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.progressHandler = { self.progress($0) }
+        let manager = PHAssetResourceManager.default()
+        let request = manager.requestData(
+            for: resource, options: options,
+            dataReceivedHandler: { self.write($0) },
+            completionHandler: { self.complete($0) })
+        while finished.wait(timeout: .now() + 1) == .timedOut {
+            lock.withLock {
+                if Date().timeIntervalSince(heard) > silenceLimit {
+                    end(.failed("no data for 2 minutes"))
+                } else {
+                    checkSpace()
+                }
+            }
+        }
+        // Once there's an outcome, late callbacks don't touch the file
+        let result = lock.withLock { outcome! }
+        if result != .done {
+            manager.cancelDataRequest(request)
+        }
+        return result
+    }
+
+    private func end(_ result: Outcome) {
+        if outcome == nil {
+            outcome = result
+            finished.signal()
+        }
+    }
+
+    private func checkSpace() {
+        if outcome != nil {
+            return
+        }
+        if freeSpace(directory) - (size - received) <= margin
+            || freeSpace(library) - (size - max(received, fetched)) <= margin
+        {
+            end(.noSpace)
+        }
+        checkedAt = max(received, fetched)
+    }
+
+    private func checkSpaceIfDue() {
+        if max(received, fetched) - checkedAt >= checkEvery {
+            checkSpace()
+        }
+    }
+
+    private func progress(_ fraction: Double) {
+        lock.withLock {
+            let bytes = Int(fraction * Double(size))
+            if outcome == nil && bytes > fetched {
+                fetched = bytes
+                heard = Date()
+                checkSpaceIfDue()
+            }
+        }
+    }
+
+    private func write(_ data: Data) {
+        lock.withLock {
+            if outcome != nil {
+                return
+            }
+            data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+                var written = 0
+                while written < buffer.count {
+                    let count = Darwin.write(
+                        file, buffer.baseAddress! + written, buffer.count - written)
+                    if count < 0 {
+                        end(errno == ENOSPC ? .noSpace : .failed(systemError("write")))
+                        return
+                    }
+                    written += count
+                }
+            }
+            received += data.count
+            heard = Date()
+            checkSpaceIfDue()
+        }
+    }
+
+    private func complete(_ error: Error?) {
+        lock.withLock {
+            if outcome != nil {
+                return
+            }
+            if let error {
+                end(.failed(error.localizedDescription))
+            } else if received != size {
+                end(.failed("got \(received) of \(size) bytes"))
+            } else if fcntl(file, F_FULLFSYNC) != 0 {
+                end(.failed(systemError("sync")))
+            } else {
+                end(.done)
+            }
+        }
+    }
+}
+
+func systemError(_ action: String) -> String {
+    return "can't \(action): \(String(cString: strerror(errno)))"
+}
+
+func download(_ job: Job, library: String) -> Outcome {
+    let found = PHAsset.fetchAssets(withLocalIdentifiers: [job.id], options: fetchOptions())
+    guard let asset = found.firstObject else {
+        return .failed("no longer in the library")
+    }
+    let resources = PHAssetResource.assetResources(for: asset)
+    guard resources.indices.contains(job.index) else {
+        return .failed("the file changed in the library")
+    }
+    let resource = resources[job.index]
+    guard resource.type.rawValue == job.kind, resource.filename == job.name,
+        resource.dataSize == job.size
+    else {
+        return .failed("the file changed in the library")
+    }
+    let directory = URL(fileURLWithPath: job.path).deletingLastPathComponent().path
+    if freeSpace(directory) - job.size <= margin || freeSpace(library) - job.size <= margin {
+        return .noSpace
+    }
+    // Never overwrites
+    let file = open(job.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+    if file < 0 {
+        return errno == ENOSPC ? .noSpace : .failed(systemError("create the file"))
+    }
+    let outcome = Transfer(size: job.size, file: file, directory: directory, library: library)
+        .run(resource)
+    if close(file) != 0 && outcome == .done {
+        return .failed(systemError("close"))
+    }
+    return outcome
+}
+
+func downloadAll() {
+    let jobs: [Job] = readLines().map { line in
+        do {
+            return try JSONDecoder().decode(Job.self, from: Data(line.utf8))
+        } catch {
+            fail("unreadable job: \(error)")
+        }
+    }
+    let library = libraryDisk()
+    for job in jobs {
+        var line: [String: Any] = ["id": job.id, "index": job.index]
+        switch download(job, library: library) {
+        case .done:
+            line["result"] = "done"
+        case .failed(let reason):
+            line["result"] = "failed"
+            line["reason"] = reason
+        case .noSpace:
+            line["result"] = "no space"
+            emit(line)
+            return
+        }
+        emit(line)
+    }
+}
+
+func trash() {
+    let ids = readLines()
+    if ids.isEmpty || Set(ids).count != ids.count {
+        fail("no IDs, or some of them twice")
+    }
+    let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: fetchOptions())
+    if found.count != ids.count {
+        fail("found only \(found.count) of \(ids.count) items")
+    }
+    if !assets(found).allSatisfy({ $0.canPerform(.delete) }) {
+        fail("some items can't be deleted")
+    }
+    do {
+        // macOS asks the user, and moves the items to Recently Deleted
+        try PHPhotoLibrary.shared().performChangesAndWait {
+            PHAssetChangeRequest.deleteAssets(found)
+        }
+        emit(["result": "done"])
+    } catch PHPhotosError.userCancelled {
+        emit(["result": "declined"])
+    } catch {
+        fail("can't trash: \(error)")
+    }
+}
+
+let commands = ["list": list, "download": downloadAll, "trash": trash]
+
+guard CommandLine.arguments.count == 2, let command = commands[CommandLine.arguments[1]] else {
+    fail("expected one of: list, download, trash")
+}
+checkAccess()
+command()
