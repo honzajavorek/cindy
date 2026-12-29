@@ -1,14 +1,18 @@
 """Runs photos.swift, which talks to Apple Photos"""
 
 import json
+import os
+import select
 import subprocess
 import tempfile
-from collections.abc import Generator, Iterable
-from contextlib import suppress
+from collections.abc import Callable, Generator, Iterable
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import IO, cast
+
+import click
 
 from cindy.pull import Item, Resource
 
@@ -21,6 +25,17 @@ REFUSED = (
     "Privacy & Security > Photos, for the app where the terminal runs, "
     "then run Cindy again"
 )
+
+# Seconds between looking for warnings of a script which prints nothing else
+PATIENCE = 0.2
+
+# Gets each line the script writes to stderr
+type Warn = Callable[[str], None]
+
+
+def show_warning(line: str) -> None:
+    """Show the line as it is"""
+    click.echo(line, err=True)
 
 
 class PhotosError(Exception):
@@ -140,90 +155,111 @@ def parse_trash(output: str) -> bool:
     return status == "done"
 
 
-def read_library(since: datetime) -> Library:
+def read_library(since: datetime, *, warn: Warn = show_warning) -> Library:
     """Read photos and videos taken since then which can be deleted"""
-    result = subprocess.run(  # noqa: S603
-        [*COMMAND, "list", str(since.timestamp())],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        check=False,
-        encoding="utf-8",
-    )
-    _check_exit(result.returncode, result.stderr)
-    return parse_list(result.stdout)
+    return parse_list(_output(("list", str(since.timestamp())), "", warn))
 
 
-def look_up(ids: Iterable[str]) -> tuple[Item, ...]:
+def look_up(ids: Iterable[str], *, warn: Warn = show_warning) -> tuple[Item, ...]:
     """Read those of the items which are there, and all shots of their bursts"""
-    return parse_items(_run_with_ids("lookup", ids))
+    return parse_items(_output(("lookup",), _lines(ids), warn))
 
 
-def download(jobs: Iterable[Job]) -> Generator[Result]:
+def download(jobs: Iterable[Job], *, warn: Warn = show_warning) -> Generator[Result]:
     """Download the files one by one, yielding each result as soon as it's known
 
     Stopping the iteration stops the script.
     """
     job_list = tuple(jobs)
-    # A file, because a pipe nobody reads would fill up and block the script
-    errors = tempfile.TemporaryFile("w+", encoding="utf-8")  # noqa: SIM115
-    process = subprocess.Popen(  # noqa: S603
-        [*COMMAND, "download"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=errors,
-        text=True,
-        encoding="utf-8",
-    )
-    stdin = cast("IO[str]", process.stdin)
-    stdout = cast("IO[str]", process.stdout)
     results = 0
     stopped = False
-    try:
-        # The script reads all jobs before it downloads anything, so this can't block.
-        # If it ends before that, its exit status and output say why
-        with suppress(BrokenPipeError):
-            stdin.write(job_input(job_list))
-        with suppress(BrokenPipeError):
-            stdin.close()
-        for line in stdout:
-            if results == len(job_list):
+    with closing(_run(("download",), job_input(job_list), warn)) as lines:
+        for line in lines:
+            if stopped or results == len(job_list):
                 raise PhotosError(f"unexpected line from Photos: {line.strip()!r}")
             result = parse_result(line, job_list[results])
             results += 1
+            stopped = result.status == "no space"
             yield result
-            if result.status == "no space":
-                stopped = True
-                break
-        process.wait()
-        errors.seek(0)
-        _check_exit(process.returncode, errors.read())
-        if not stopped and results < len(job_list):
-            raise PhotosError(
-                f"Photos stopped after {results} of {len(job_list)} files"
-            )
-    finally:
-        if process.poll() is None:
-            process.terminate()
-        process.wait()
-        stdout.close()
-        errors.close()
+    if not stopped and results < len(job_list):
+        raise PhotosError(f"Photos stopped after {results} of {len(job_list)} files")
 
 
-def trash(ids: Iterable[str]) -> bool:
+def trash(ids: Iterable[str], *, warn: Warn = show_warning) -> bool:
     """Move the items to Recently Deleted, return False if the user declined"""
-    return parse_trash(_run_with_ids("trash", ids))
+    return parse_trash(_output(("trash",), _lines(ids), warn))
 
 
-def _run_with_ids(command: str, ids: Iterable[str]) -> str:
-    result = subprocess.run(  # noqa: S603
-        [*COMMAND, command],
-        input="".join(f"{item_id}\n" for item_id in ids),
-        capture_output=True,
-        check=False,
-        encoding="utf-8",
-    )
-    _check_exit(result.returncode, result.stderr)
-    return result.stdout
+def _lines(ids: Iterable[str]) -> str:
+    return "".join(f"{item_id}\n" for item_id in ids)
+
+
+def _output(args: tuple[str, ...], text: str, warn: Warn) -> str:
+    return "".join(f"{line}\n" for line in _run(args, text, warn))
+
+
+def _run(args: tuple[str, ...], text: str, warn: Warn) -> Generator[str]:
+    """Run the script, yielding lines it prints, and passing on those of stderr
+
+    Raises PhotosError if the script fails. Closing stops the script.
+    """
+    # A file, because a pipe nobody reads would fill up and block the script. Read
+    # through another handle, so that it doesn't move where the script writes
+    with (
+        tempfile.NamedTemporaryFile() as errors,
+        Path(errors.name).open("rb") as reader,
+    ):
+        process = subprocess.Popen(  # noqa: S603
+            [*COMMAND, *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        )
+        stdin = cast("IO[bytes]", process.stdin)
+        stdout = cast("IO[bytes]", process.stdout)
+        said: list[bytes] = []
+        unfinished = b""
+
+        def pass_on(*, rest: bool = False) -> None:
+            nonlocal unfinished
+            new = reader.read()
+            said.append(new)
+            *complete, unfinished = (unfinished + new).split(b"\n")
+            if rest and unfinished:
+                complete.append(unfinished)
+                unfinished = b""
+            for line in complete:
+                warn(line.decode(errors="replace"))
+
+        try:
+            # The script reads all of it before it does anything, so this can't block.
+            # If it ends before that, its exit status and output say why
+            with suppress(BrokenPipeError):
+                stdin.write(text.encode())
+            with suppress(BrokenPipeError):
+                stdin.close()
+            buffer = b""
+            while True:
+                ready, _, _ = select.select([stdout], [], [], PATIENCE)
+                pass_on()
+                if not ready:
+                    continue
+                chunk = os.read(stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                *printed, buffer = (buffer + chunk).split(b"\n")
+                for line in printed:
+                    yield line.decode()
+            if buffer:
+                yield buffer.decode()
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait()
+            stdout.close()
+            pass_on(rest=True)
+        _check_exit(process.returncode, b"".join(said).decode(errors="replace"))
 
 
 def _check_exit(code: int, error: str) -> None:

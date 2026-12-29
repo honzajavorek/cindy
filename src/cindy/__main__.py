@@ -21,6 +21,7 @@ from cindy.folders import (
     is_locked,
     list_leftovers,
 )
+from cindy.journal import Journal, open_journal
 from cindy.merge import IMPOSTOR, companion_path, plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
@@ -30,6 +31,7 @@ from cindy.pull import (
     describe,
     find_cutoff,
     format_size,
+    is_log_name,
     plan_items,
     sort_oldest_first,
 )
@@ -176,7 +178,7 @@ def pull(directory: Path, *, days: int, dry_run: bool) -> None:
     Files keep their original bytes and names, nothing is overwritten. Unedited slow
     motion videos are exported slowed down, too. Items whose files are all downloaded
     are moved to Recently Deleted, after you confirm it in the dialog of macOS.
-    Ctrl+C trashes nothing.
+    Ctrl+C trashes nothing. Details of each file go to a log in DIRECTORY.
     """
     directory = directory.resolve()
     if not dry_run:
@@ -185,63 +187,79 @@ def pull(directory: Path, *, days: int, dry_run: bool) -> None:
         except TrashError as e:
             raise click.ClickException(str(e)) from e
 
-    click.echo("Reading Apple Photos")
+    if dry_run:
+        run_pull(directory, days, Journal(), dry_run=True)
+    else:
+        with open_journal(directory) as journal:
+            run_pull(directory, days, journal, dry_run=False)
+
+
+def run_pull(directory: Path, days: int, journal: Journal, *, dry_run: bool) -> None:
+    """Read Apple Photos, pull or show what would be pulled, and sum up problems"""
+    if journal.path:
+        journal.say(f"Details are in {journal.path}")
+    journal.say("Reading Apple Photos")
     try:
-        library = photos.read_library(find_cutoff(datetime.now(UTC), days))
+        library = photos.read_library(
+            find_cutoff(datetime.now(UTC), days), warn=journal.warn
+        )
     except photos.PhotosError as e:
         raise click.ClickException(str(e)) from e
-    report_library(library)
+    report_library(library, journal)
 
     plans, unplanned = plan_items(sort_oldest_first(library.items))
-    problems = [
-        f"Problem with {describe(problem.item)}: {problem.reason}"
-        for problem in unplanned
-    ]
+    for problem in unplanned:
+        message = f"Problem with {describe(problem.item)}: {problem.reason}"
+        if dry_run:
+            # Summed up right away
+            journal.problems.append(message)
+        else:
+            journal.problem(message)
     if dry_run:
         report_dry_run(plans)
     else:
-        click.echo(
+        journal.say(
             f"Pulling {count_items(len(plans))} taken in the last {days} days "
             f"into {directory}"
         )
-        pull_items(directory, plans, problems)
+        pull_items(directory, plans, journal)
 
-    if problems:
-        for problem in problems:
-            click.echo(problem, err=True)
+    if journal.problems:
+        for message in journal.problems:
+            journal.warn(message)
         raise click.ClickException("There were problems, see above")
 
 
 def pull_items(
-    directory: Path, plans: Sequence[Sequence[Download]], problems: list[str]
+    directory: Path, plans: Sequence[Sequence[Download]], journal: Journal
 ) -> None:
     """Download the items, then trash those which are safe to"""
     try:
-        trash_leftovers(directory)
+        trash_leftovers(directory, journal)
     except TrashError as e:
         raise click.ClickException(str(e)) from e
     try:
-        done = download_items(directory, plans, problems)
+        done = download_items(directory, plans, journal)
     except photos.PhotosError as e:
-        problems.append(f"Nothing was trashed: {e}")
+        journal.problem(f"Nothing was trashed: {e}")
     else:
-        trash_pulled(done, problems)
+        trash_pulled(done, journal)
 
 
-def report_library(library: photos.Library) -> None:
+def report_library(library: photos.Library, journal: Journal) -> None:
     """Say what's in Apple Photos and won't be pulled"""
     if library.audio:
-        click.echo(f"Leaving out {library.audio} audio items")
+        journal.say(f"Leaving out {library.audio} audio items")
     if library.undeletable:
-        click.echo(
+        journal.say(
             f"Leaving out {count_items(library.undeletable)} which can't be deleted"
         )
     if library.older:
-        click.echo(f"Leaving {library.older} older items alone")
+        journal.say(f"Leaving {library.older} older items alone")
     if library.newest:
         # Shows whether the phone has uploaded everything
         newest = library.newest.astimezone()
-        click.echo(f"The newest item was taken on {newest:%Y-%m-%d %H:%M}")
+        journal.say(f"The newest item was taken on {newest:%Y-%m-%d %H:%M}")
 
 
 def report_dry_run(plans: Sequence[Sequence[Download]]) -> None:
@@ -329,6 +347,8 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
             skipped.append(Problem(path, "a link"))
         elif not path.is_file():
             skipped.append(Problem(path, "not a file"))
+        elif is_log_name(path.name):
+            skipped.append(Problem(path, "a log of cindy pull"))
         else:
             files.append(path)
     return files, skipped

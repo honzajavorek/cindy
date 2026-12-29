@@ -11,8 +11,9 @@ import click
 import pytest
 from click.testing import CliRunner, Result
 
-from cindy import photos, trash
+from cindy import journal, photos, trash
 from cindy.__main__ import main
+from cindy.pull import is_log_name
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -68,6 +69,8 @@ elif command == "download":
     for line in sys.stdin.read().splitlines():
         job = json.loads(line)
         log("jobs", job)
+        sys.stderr.write(state["warnings"].get(command, ""))
+        sys.stderr.flush()
         key = f"{job['id']}/{'rendered' if job['rendered'] else job['index']}"
         action = state["actions"].get(key, "done")
         content = state["files"][key].encode()
@@ -94,6 +97,7 @@ elif command == "download":
         if action == "no space":
             break
 elif command == "trash":
+    sys.stderr.write(state["warnings"].get(command, ""))
     log("trashed_ids", sys.stdin.read().splitlines())
     if state["trash"] == "crash":
         sys.exit("can't trash")
@@ -115,6 +119,7 @@ class Library:
         self.left_out = {"audio": 0, "undeletable": 0}
         self.trash = "done"
         self.lookup_fails = False
+        self.warnings: dict[str, str] = {}
 
     def add(
         self,
@@ -180,7 +185,19 @@ def target(tmp_path: Path) -> Path:
 
 
 def read(directory: Path) -> dict[str, str]:
-    return {path.name: path.read_text() for path in directory.iterdir()}
+    return {
+        path.name: path.read_text()
+        for path in directory.iterdir()
+        if not is_log_name(path.name)
+    }
+
+
+def read_logs(directory: Path) -> list[str]:
+    return [
+        path.read_text()
+        for path in sorted(directory.iterdir())
+        if is_log_name(path.name)
+    ]
 
 
 def test_pulls_and_trashes(library: Library, target: Path) -> None:
@@ -418,7 +435,8 @@ def test_trashes_leftovers_of_a_crash(
 
     assert result.exit_code == 0, result.output
     assert read(trashed) == {leftover.name: "half"}
-    assert len(list(target.iterdir())) == 3
+    # And the log
+    assert len(list(target.iterdir())) == 4
 
 
 def test_stops_if_leftovers_cannot_be_trashed(
@@ -492,7 +510,8 @@ def test_repeated_runs_add_no_copies(
     assert (target / "img_2.heic").stat().st_mtime == 1_000_000
     assert sorted(read(trashed).values()) == ["one", "two"]
     assert library.log("trashed_ids") == [["A", "B"]]
-    assert "Already there: IMG_1 (5).HEIC" in result.output
+    assert "Downloaded 2 files, 0.0 MB, 2 of them already there" in result.output
+    assert "Already there: IMG_1 (5).HEIC" in read_logs(target)[0]
 
 
 def test_two_photos_of_the_same_name(library: Library, target: Path) -> None:
@@ -526,9 +545,9 @@ def test_declined_in_macos(
     library.trash = "declined"
     trash_items = photos.trash
 
-    def show_dialog(ids: Iterable[str]) -> bool:
+    def show_dialog(ids: Iterable[str], *, warn: photos.Warn) -> bool:
         click.echo("<dialog of macOS>")
-        return trash_items(ids)
+        return trash_items(ids, warn=warn)
 
     monkeypatch.setattr(photos, "trash", show_dialog)
 
@@ -652,7 +671,8 @@ def test_keeps_a_whole_burst(library: Library, target: Path, trouble: str) -> No
 
     assert result.exit_code == 1
     assert library.log("trashed_ids") == [["C"]]
-    assert result.output.count("Problem with the burst of IMG_") == 1
+    # As it happens, and in the summary
+    assert result.output.count("Problem with the burst of IMG_") == 2
     assert "kept whole in Apple Photos" in result.output
 
 
@@ -727,7 +747,7 @@ def test_repeated_runs_add_no_copies_of_a_rendering(
 
     assert result.exit_code == 0, result.output
     assert read(target) == {"IMG_1.MOV": "fast", "IMG_1 (edited).MOV": "slowed"}
-    assert "Already there: IMG_1 (edited).MOV" in result.output
+    assert "Already there: IMG_1 (edited).MOV" in "".join(read_logs(target))
     assert "slowed again" in read(trashed).values()
     assert library.log("trashed_ids") == [["A"], ["A"]]
 
@@ -749,3 +769,109 @@ def test_does_not_take_another_file_for_the_rendering(
     assert result.exit_code == 0, result.output
     assert (target / "IMG_1 (edited) (2).MOV").read_text() == "slowed"
     assert other.read_text() == content
+
+
+def test_logs_files_instead_of_listing_them(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), ("IMG_1.MOV", "live"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert "IMG_" not in result.output
+    assert "Downloaded 3 files, 0.0 MB\n" in result.output
+    [log] = read_logs(target)
+    for name in ("IMG_1.HEIC", "IMG_1.MOV", "IMG_2.HEIC"):
+        assert f"Downloaded {name}" in log
+    # Also what the terminal shows
+    assert "Reading Apple Photos" in log
+    assert "Moved 2 items to Recently Deleted" in log
+    [path] = [path for path in target.iterdir() if is_log_name(path.name)]
+    assert f"Details are in {path}" in result.output
+    # Not a terminal, so no progress bar
+    assert "\r" not in result.output
+
+
+def test_each_run_has_its_own_log(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.trash = "declined"
+
+    library.run(target)
+    library.run(target)
+
+    first, second = read_logs(target)
+    assert "Downloaded IMG_1.HEIC" in first + second
+    assert "Already there: IMG_1.HEIC" in first + second
+
+
+def test_shows_a_progress_bar_in_a_terminal(
+    library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "x" * 1_000_000), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "x" * 3_000_000))
+    library.actions["B/0"] = "failed"
+    monkeypatch.setattr(journal, "is_terminal", lambda: True)
+    monkeypatch.setenv("COLUMNS", "200")
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "  0%  0.0 MB of 4.0 MB, 0/2 files, 0/2 items" in result.stderr
+    assert " 25%  1.0 MB of 4.0 MB, 1/2 files, 1/2 items" in result.stderr
+    assert "100%  4.0 MB of 4.0 MB, 2/2 files, 2/2 items" in result.stderr
+    # The problem has a line of its own, the bar is wiped before it
+    assert "\rProblem with IMG_2.HEIC from " in result.stderr
+
+
+def test_shows_problems_as_they_happen(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.actions["A/0"] = "failed"
+
+    result = library.run(target)
+
+    before, after = result.output.split("Moving 1 item")
+    assert "Problem with IMG_1.HEIC from " in before
+    assert "Problem with IMG_1.HEIC from " in after
+    assert "the network is down" in read_logs(target)[0]
+    assert "There were problems, see above" in read_logs(target)[0]
+
+
+def test_shows_what_the_script_warns_about(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.warnings = {"download": "  careful: a thing\n", "trash": "unfinished"}
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert "  careful: a thing\n" in result.stderr
+    assert "unfinished\n" in result.stderr
+    [log] = read_logs(target)
+    assert "careful: a thing" in log
+    assert "unfinished" in log
+
+
+@pytest.mark.parametrize(
+    ("action", "logged"), [("interrupt", "KeyboardInterrupt"), ("crash", "crashed")]
+)
+def test_logs_why_it_stopped(
+    library: Library, target: Path, action: str, logged: str
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.actions["A/0"] = action
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert logged in read_logs(target)[0]
+
+
+def test_logs_an_error_of_reading(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = ("sh", "-c", """echo '{"result": "refused"}'""")
+    monkeypatch.setattr(photos, "COMMAND", command)
+
+    CliRunner().invoke(main, ["pull", str(target)])
+
+    assert "System Settings" in read_logs(target)[0]

@@ -460,3 +460,50 @@ def test_download_with_a_lot_of_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_swift_script_compiles() -> None:
     subprocess.run(["swiftc", "-typecheck", str(SCRIPT)], check=True)  # noqa: S603, S607
+
+
+def test_passes_on_warnings_of_each_command(fake: Path) -> None:
+    (fake / "list").write_text(lines(LEFT_OUT))
+    (fake / "lookup").write_text("")
+    (fake / "trash").write_text(lines({"result": "done"}))
+    (fake / "download").write_text(lines(DONE))
+    (fake / "error").write_text("one\n\ntwo")
+    said: list[str] = []
+
+    read_library(SINCE, warn=said.append)
+    look_up(["A1"], warn=said.append)
+    trash(["A1"], warn=said.append)
+    list(download([job()], warn=said.append))
+
+    assert said == ["one", "", "two"] * 4
+
+
+def test_passes_on_warnings_while_the_script_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Goes on only once the warning has been received
+    script = (
+        "cat > /dev/null; echo early >&2; "
+        'for _ in $(seq 100); do [ -e "$0/go" ] && break; sleep 0.05; done; '
+        '[ -e "$0/go" ] || exit 1; cat "$0/download"'
+    )
+    monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script, str(tmp_path)))
+    (tmp_path / "download").write_text(lines(DONE))
+
+    results = list(download([job()], warn=lambda _: (tmp_path / "go").touch()))
+
+    assert [result.index for result in results] == [0]
+
+
+def test_download_rejects_a_line_after_no_space(fake: Path) -> None:
+    no_space = {"id": "A1", "index": 0, "result": "no space"}
+    (fake / "download").write_text(lines(no_space, DONE))
+
+    with pytest.raises(PhotosError, match="unexpected line"):
+        list(download([job(0), job(1)]))
+
+
+def test_reads_a_last_line_without_an_end(fake: Path) -> None:
+    (fake / "trash").write_text(json.dumps({"result": "done"}))
+
+    assert trash(["A1"]) is True

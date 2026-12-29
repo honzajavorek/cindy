@@ -11,6 +11,7 @@ from conftest import set_lock
 
 from cindy import __main__, touchid, transaction, trash
 from cindy.__main__ import main
+from cindy.pull import is_log_name
 
 
 def run(*args: str | Path) -> Result:
@@ -710,3 +711,16 @@ def test_help_lists_commands() -> None:
     assert result.exit_code == 0
     assert "merge" in result.output
     assert "sort" in result.output
+
+
+def test_merges_logs_of_pulls(source: Path, target: Path) -> None:
+    name = "cindy-pull 2031-04-02 at 09.05.07.log"
+    write(source, {name: "one run"})
+    write(target, {name: "another run"})
+
+    result = run(source, target)
+
+    assert result.exit_code == 0, result.output
+    numbered = "cindy-pull 2031-04-02 at 09.05.07 (2).log"
+    assert read(target) == {name: "another run", numbered: "one run"}
+    assert is_log_name(numbered)

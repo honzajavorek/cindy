@@ -5,6 +5,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import IntEnum
+from itertools import accumulate
+from math import ceil
 from pathlib import Path
 
 from cindy.merge import is_free, name_key, number_path
@@ -65,6 +67,16 @@ DATE_PRECISION = 2
 # Of files being downloaded, exactly as temporary_name() makes them
 TEMPORARY_NAME = re.compile(r"\.cindy-pull-[0-9a-f]{32}\.part")
 
+# Of logs of pulls, exactly as log_name() and choose_name() make them
+LOG_NAME = re.compile(
+    r"cindy-pull \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}(?: \(\d+\))?\.log"
+)
+
+# Characters of the progress bar
+BAR_WIDTH = 20
+
+SECONDS_IN_MINUTE = 60
+
 
 @dataclass(frozen=True, slots=True)
 class Resource:
@@ -117,6 +129,18 @@ class Problem:
 
     item: Item
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How much of the downloading is done, out of how much"""
+
+    files_done: int
+    files: int
+    items_done: int
+    items: int
+    bytes_done: int
+    bytes: int
 
 
 def find_cutoff(now: datetime, days: int) -> datetime:
@@ -297,3 +321,56 @@ def format_size(size: int) -> str:
     if size < 10**9:
         return f"{size / 10**6:.1f} MB"
     return f"{size / 10**9:.1f} GB"
+
+
+def log_name(started: datetime) -> str:
+    """Name the log of a run which started then"""
+    return f"cindy-pull {started:%Y-%m-%d at %H.%M.%S}.log"
+
+
+def is_log_name(name: str) -> bool:
+    """Tell whether the file is a log of a pull"""
+    return LOG_NAME.fullmatch(name) is not None
+
+
+def count_files(number: int) -> str:
+    """Say how many files there are"""
+    return f"{number} file" if number == 1 else f"{number} files"
+
+
+def measure_progress(plans: Sequence[Sequence[Download]], files_done: int) -> Progress:
+    """Say how far the downloading is after so many files, in the order of the plans"""
+    downloads = [download for plan in plans for download in plan]
+    ends = accumulate(len(plan) for plan in plans)
+    return Progress(
+        files_done,
+        len(downloads),
+        sum(end <= files_done for end in ends),
+        len(plans),
+        sum(download.size for download in downloads[:files_done]),
+        sum(download.size for download in downloads),
+    )
+
+
+def format_progress(progress: Progress, elapsed: float) -> str:
+    """Draw the progress bar, estimating the time left from the seconds so far"""
+    done = progress.bytes_done / progress.bytes if progress.bytes else 1
+    filled = int(done * BAR_WIDTH)
+    line = (
+        f"[{'#' * filled}{'.' * (BAR_WIDTH - filled)}] {int(done * 100):3}%  "
+        f"{format_size(progress.bytes_done)} of {format_size(progress.bytes)}, "
+        f"{progress.files_done}/{progress.files} files, "
+        f"{progress.items_done}/{progress.items} items"
+    )
+    if 0 < progress.bytes_done < progress.bytes:
+        left = elapsed * (progress.bytes - progress.bytes_done) / progress.bytes_done
+        line += f", about {format_duration(left)} left"
+    return line
+
+
+def format_duration(seconds: float) -> str:
+    """Say roughly how long it is, rounding up to minutes"""
+    if seconds < SECONDS_IN_MINUTE:
+        return "less than a minute"
+    hours, minutes = divmod(ceil(seconds / SECONDS_IN_MINUTE), 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"

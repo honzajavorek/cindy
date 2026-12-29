@@ -740,3 +740,14 @@ def test_force_does_not_ask_if_not_needed(
 
     assert result.exit_code == 0
     assert tree(tmp_path) == {"2024-05-01/a.jpg"}
+
+
+def test_leaves_logs_of_pulls(tmp_path: Path) -> None:
+    log = tmp_path / "cindy-pull 2031-04-02 at 09.05.07.log"
+    log.write_text("Downloaded IMG_1.HEIC\n")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert f"Skipping {log.name}: a log of cindy pull" in result.output
+    assert log.exists()

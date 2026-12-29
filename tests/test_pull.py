@@ -9,6 +9,7 @@ from cindy.pull import (
     Download,
     Item,
     Problem,
+    Progress,
     Resource,
     ResourceKind,
     choose_name,
@@ -17,10 +18,15 @@ from cindy.pull import (
     find_cutoff,
     find_trashable,
     find_versions,
+    format_duration,
+    format_progress,
     format_size,
+    is_log_name,
     is_rendering_of,
     is_temporary_name,
     keep_bursts_whole,
+    log_name,
+    measure_progress,
     plan_downloads,
     plan_items,
     sort_oldest_first,
@@ -458,3 +464,68 @@ def test_plan_items_separates_problems() -> None:
         ((Download(good, PHOTO, PHOTO.name, 1000),),),
         (Problem(bad, "unknown kind of file 19"),),
     )
+
+
+def test_log_name() -> None:
+    name = log_name(datetime(2031, 4, 2, 9, 5, 7, tzinfo=UTC))
+
+    assert name == "cindy-pull 2031-04-02 at 09.05.07.log"
+    assert is_log_name(name)
+    assert is_log_name("cindy-pull 2031-04-02 at 09.05.07 (2).log")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "cindy-pull.log",
+        "cindy-pull 2031-04-02 at 09.05.07.txt",
+        "my cindy-pull 2031-04-02 at 09.05.07.log",
+    ],
+)
+def test_not_a_log_name(name: str) -> None:
+    assert not is_log_name(name)
+
+
+def test_measure_progress() -> None:
+    plans, _ = plan_items(
+        [
+            item(Resource(0, 1, "a.heic", 10), Resource(1, 9, "a.mov", 20)),
+            item(Resource(0, 1, "b.heic", 70)),
+        ]
+    )
+
+    assert measure_progress(plans, 0) == Progress(0, 3, 0, 2, 0, 100)
+    assert measure_progress(plans, 1) == Progress(1, 3, 0, 2, 10, 100)
+    assert measure_progress(plans, 2) == Progress(2, 3, 1, 2, 30, 100)
+    assert measure_progress(plans, 3) == Progress(3, 3, 2, 2, 100, 100)
+
+
+def test_format_progress() -> None:
+    progress = Progress(2, 3, 1, 2, 250_000_000, 1_000_000_000)
+
+    assert format_progress(progress, 60) == (
+        "[#####...............]  25%  250.0 MB of 1.0 GB, 2/3 files, 1/2 items, "
+        "about 3 min left"
+    )
+
+
+def test_format_progress_at_the_start() -> None:
+    assert format_progress(Progress(0, 1, 0, 1, 0, 5), 0).endswith("0/1 items")
+
+
+def test_format_progress_of_nothing() -> None:
+    assert "100%" in format_progress(Progress(0, 0, 0, 0, 0, 0), 0)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (0, "less than a minute"),
+        (59, "less than a minute"),
+        (61, "2 min"),
+        (3600, "1 h 0 min"),
+        (7300, "2 h 2 min"),
+    ],
+)
+def test_format_duration(seconds: float, text: str) -> None:
+    assert format_duration(seconds) == text

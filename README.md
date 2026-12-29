@@ -38,7 +38,7 @@ What to expect:
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
--   Directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
+-   Logs of `cindy pull`, directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
@@ -92,9 +92,12 @@ What to expect:
 -   Each such export differs, so a later run keeps the `(edited)` file which is already there, if it has the date the video was taken. Its size isn't known beforehand, so `--dry-run` and the check of free space count it as big as the original.
 -   A burst is pulled whole: if any of its shots was taken in the last days, all of them are. Their files have ` (burst)` added to their names, e.g. `IMG_1234 (burst).HEIC` or `IMG_1234 (burst) (edited).HEIC`.
 -   A burst is also trashed whole, or not at all: only if every shot of it is downloaded. This is because Apple Photos moves the whole burst to Recently Deleted when its cover shot is trashed. With a burst, let iCloud finish syncing on the phone before you pull, otherwise a shot which hasn't arrived yet may be trashed with the others. Cindy doesn't check or wait for that.
+-   While downloading, Cindy shows a progress bar with the number of files and items done, their size, and a rough estimate of the time left. The bar moves after each file, so it stands still during a long video. It's left out if the terminal isn't there, e.g. errors are redirected to a file.
+-   What happens to each file is written to a log in the directory, e.g. `cindy-pull 2026-05-01 at 14.03.05.log`, together with everything the terminal shows. Each run has its own. `--dry-run` writes none. Sorting leaves the logs where they are, merging moves them like other files.
+-   Problems and warnings, including whatever `photos.swift` or macOS print as errors, show up as they happen. Problems are listed again in the end.
 -   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If the identical file is already there, Cindy uses it and moves the new download to the Trash, so running it again adds no copies.
 -   Hidden photos, shared albums, audio and items you can't delete stay where they are.
--   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size. Problems are listed in the end.
+-   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size.
 -   Before trashing, Cindy says how many items it's about to move, then macOS asks for confirmation. Declining it leaves everything in both places.
 -   Ctrl+C trashes nothing. Complete files stay, incomplete ones go to the Trash. If Cindy crashes or you close the terminal, the next run cleans them up.
 -   The rule about `foto` doesn't apply and there's no `--force`, because pulling only adds files.

@@ -41,6 +41,14 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
 
+## What it shows
+
+A line per file was useless with thousands of items.
+
+- While downloading, a progress bar on stderr: share of bytes, files and items done, and the time left, estimated from the rate so far. It moves after each file. It's Cindy's own few lines, not click's, so that messages can be printed above it. Without a terminal there's no bar, only the lines before and after.
+- Details of each file go to a log in the directory, `cindy-pull YYYY-MM-DD at HH.MM.SS.log`, numbered if taken, with everything the terminal shows except the bar, and why a run stopped. `--dry-run` writes none. Sorting skips files named like that, merging treats them as any other.
+- Problems are shown as they happen, and again in the end. What the script writes to stderr is passed on verbatim as it comes, also when it succeeds. The script writes to a file, which Cindy reads while waiting for its output, so that no pipe can fill up.
+
 ## Slow motion
 
 `PHImageManager.requestExportSession(forVideo:)` with the current version and the highest quality preset gives the slowed down video (H.264, 30 fps), with the date and location kept. The passthrough preset silently gives the highest quality one, so that one is asked for. The answer never comes while the main thread is blocked, so the script runs its run loop.
@@ -93,6 +101,7 @@ Shots which aren't the cover, hidden ones and picks get no handling of their own
 - `photos.py` runs the script and strictly parses what it prints.
 - Reading the files of an item takes about 2 ms, which is minutes for a large library. So the script gets the date, and only counts the older items. It also chooses the shots of a burst, as only it sees the older ones. Before trashing, only the downloaded items and the shots of their bursts are read.
 - `pull.py` is pure: says since when to pull, decides which files to download and how to name them, and which items are safe to trash.
+- `journal.py` writes to the terminal and the log.
 - `__main__.py` adds the command. `trash.py` and `number_path()` are reused.
 - Tests replace the script with a fake one, so they never touch the real library. The real script is only type-checked, as `touchid.swift` is. Downloading and trashing are tried by hand.
 - `AGENTS.md` gets the exception from all or nothing, `README.md` the new command.
