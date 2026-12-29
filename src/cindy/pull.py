@@ -211,14 +211,7 @@ def choose_name(name: str, taken: Iterable[str]) -> str:
 def find_trashable(done: Iterable[Item], current: Iterable[Item]) -> tuple[Item, ...]:
     """Choose downloaded items which are still the same in Apple Photos"""
     now = {item.id: item for item in current}
-    return tuple(
-        item
-        for item in done
-        if item.id in now
-        and now[item.id].changed == item.changed
-        and now[item.id].resources == item.resources
-        and now[item.id].burst == item.burst
-    )
+    return tuple(item for item in done if now.get(item.id) == item)
 
 
 def keep_bursts_whole(

@@ -284,6 +284,7 @@ def test_find_trashable_returns_unchanged_items() -> None:
     [
         {"id": "B2"},
         {"changed": NOW},
+        {"taken": NOW},
         {"resources": ()},
         {"resources": (PHOTO, resource(ResourceKind.FULL_SIZE_PHOTO))},
         {"resources": (replace(PHOTO, size=1001),)},
