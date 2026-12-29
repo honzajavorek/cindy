@@ -3,6 +3,7 @@
 import os
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import NoReturn
 
 import click
 
@@ -10,16 +11,18 @@ from cindy.exiftool import read_metadata
 from cindy.folders import (
     compare,
     find_locked,
+    find_obstacle,
     find_overlap,
+    is_locked,
     list_leftovers,
     move_safely,
-    move_with_companion,
 )
 from cindy.merge import plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.quarantine import read_apps
 from cindy.touchid import NotConfirmedError, confirm
+from cindy.transaction import Transaction, interruptible, uninterruptible
 from cindy.trash import TrashError, check_trash, move_to_trash
 
 
@@ -107,8 +110,10 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
     the same name, identical files stay in SOURCE and different ones are moved under
     a new name, e.g. x (2).jpg. Then SOURCE goes to the Trash with what's left in it.
 
-    Nothing in TARGET is ever changed. If there's any problem, nothing is moved.
+    Files in TARGET are never changed. It's all or nothing: if there's any problem,
+    nothing is moved, or everything is moved back.
     """
+    source, target = source.resolve(), target.resolve()
     for directory in (source, target):
         check_place(directory, "merge", force=force)
     try:
@@ -119,46 +124,53 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
     if overlap:
         raise click.ClickException(f"{overlap}. Nothing was moved")
 
-    click.echo(f"Merging {source.resolve()} into {target.resolve()}")
+    click.echo(f"Merging {source} into {target}")
     entries, problems = compare(source, target)
-    problems.extend(find_locked(entries))
+    problems.extend(find_locked(source, entries))
     if problems:
         for problem in problems:
             click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
         raise click.ClickException("Nothing was moved")
     plan = plan_merge(entries)
 
-    for count, move in enumerate(plan.moves):
-        name = move.source.relative_to(source)
-        new_name = move.target.relative_to(target)
-        click.echo(f"Moving {name} to {new_name}, using {move.reason}")
+    transaction = Transaction()
+    with interruptible():
         try:
-            move_with_companion(move)
-        except OSError as e:
-            raise click.ClickException(
-                f"{e}. Moved {count} of {len(plan.moves)} files and directories, "
-                "run again for the rest"
-            ) from e
-    trash_rest(source, plan.duplicates)
+            for move in plan.moves:
+                name = move.source.relative_to(source)
+                new_name = move.target.relative_to(target)
+                click.echo(f"Moving {name} to {new_name}, using {move.reason}")
+                transaction.move(move)
+            # The last step, there's no way back from it
+            trash_rest(source, plan.duplicates)
+        except BaseException as e:  # noqa: BLE001
+            with uninterruptible():
+                undo(transaction, reason=str(e) or "Interrupted")
+    click.echo(f"Moved {source} to the Trash")
 
 
 def trash_rest(source: Path, duplicates: Sequence[Path]) -> None:
     """Move the merged directory to the Trash, if there are only duplicates left"""
     for path in duplicates:
         click.echo(f"Trashing {path.relative_to(source)}, the target has the same file")
-    try:
-        unexpected = list_leftovers(source) - set(duplicates)
-        if unexpected:
-            raise click.ClickException(
-                f"{min(unexpected)} appeared during the merge. "
-                f"{source} wasn't moved to the Trash, run again for the rest"
-            )
+    unexpected = list_leftovers(source) - set(duplicates)
+    if unexpected:
+        raise FileExistsError(f"{min(unexpected)} appeared during the merge")
+    with uninterruptible():
         move_to_trash(source)
-    except (OSError, TrashError) as e:
-        raise click.ClickException(
-            f"{e}. Everything else was moved, but {source} is still there"
-        ) from e
-    click.echo(f"Moved {source.resolve()} to the Trash")
+
+
+def undo(transaction: Transaction, reason: str) -> NoReturn:
+    """Move everything back and stop with an error"""
+    problems = transaction.undo()
+    for problem in problems:
+        click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
+    result = (
+        "Some files couldn't be moved back, see above"
+        if problems
+        else "Everything was moved back"
+    )
+    raise click.ClickException(f"{reason}. {result}")
 
 
 def check_place(directory: Path, action: str, *, force: bool) -> None:
@@ -211,6 +223,8 @@ def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
 
 def find_conflict(move: Move) -> str | None:
     """Explain why the move can't be done, or return None if it can"""
+    if is_locked(move.source):
+        return "locked"
     base = move.source.parent
     target = move.target.relative_to(base)
     # Outermost first, leaving out the last one, which is the base itself
@@ -222,9 +236,8 @@ def find_conflict(move: Move) -> str | None:
             return f"{relative} is not a directory"
         if not os.access(directory, os.W_OK | os.X_OK):
             return f"{relative} is not writable"
-    if os.path.lexists(move.target):
-        return f"{target} already exists"
-    return None
+    obstacle = find_obstacle(move.target)
+    return f"{obstacle.relative_to(base)} already exists" if obstacle else None
 
 
 if __name__ == "__main__":

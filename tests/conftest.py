@@ -27,6 +27,11 @@ def write_tags(path: Path, tags: dict[str, str]) -> None:
         )
 
 
+def set_lock(path: Path, flag: str) -> None:
+    """Lock the file as Finder does with uchg, or unlock it with nouchg"""
+    subprocess.run(["/usr/bin/chflags", flag, str(path)], check=True)  # noqa: S603
+
+
 def atom(kind: bytes, content: bytes) -> bytes:
     return struct.pack(">I4s", 8 + len(content), kind) + content
 

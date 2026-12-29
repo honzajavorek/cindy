@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from click import ClickException
 from click.testing import CliRunner, Result
-from conftest import JPEG, MakePhoto, MakeVideo
+from conftest import JPEG, MakePhoto, MakeVideo, set_lock
 
 from cindy import __main__, quarantine, touchid
 from cindy.__main__ import check_place, main
@@ -442,6 +442,53 @@ def test_says_how_far_it_got_if_moving_fails(
     assert result.exit_code == 1
     assert "Disk unplugged. Moved 1 of 2 files" in result.output
     assert tree(tmp_path) == {"2024-05-01/a.jpg", "b.jpg"}
+
+
+def test_moves_nothing_if_target_has_companion_without_a_file(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "2024-05-01").mkdir()
+    (tmp_path / "2024-05-01" / "._b.jpg").write_text("metadata")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Problem with b.jpg: 2024-05-01/._b.jpg already exists\n" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01/._b.jpg"}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has flags")
+def test_moves_nothing_if_a_file_is_locked_in_finder(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    photo = make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    set_lock(photo, "uchg")
+    try:
+        result = run(str(tmp_path))
+    finally:
+        set_lock(photo, "nouchg")
+
+    assert result.exit_code == 1
+    assert "Problem with b.jpg: locked\n" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg"}
+
+
+def test_moves_nothing_if_a_file_is_locked(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    # Linux doesn't have the lock, so it's made up
+    monkeypatch.setattr(__main__, "is_locked", lambda path: path.name == "b.jpg")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Problem with b.jpg: locked\n" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg"}
 
 
 def test_does_not_overwrite_a_file_which_appears_while_sorting(

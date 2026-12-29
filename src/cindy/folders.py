@@ -2,16 +2,21 @@
 
 import filecmp
 import os
+import stat
+from collections.abc import Iterable
 from pathlib import Path
 
-from cindy.merge import Entry, State, companion_path
-from cindy.plan import Move, Problem
+from cindy.merge import Entry, Found, Kind, State, companion_path, decide
+from cindy.plan import Problem
 
 # Only remembers how Finder shows the directory
 FINDER_FILE = ".DS_Store"
 
 # The first bytes of files where macOS keeps metadata of other files
 COMPANION_MAGIC = bytes.fromhex("00051607")
+
+# Neither the owner nor the system can move a file with any of these
+LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_APPEND
 
 
 def find_overlap(source: Path, target: Path) -> str | None:
@@ -54,45 +59,72 @@ def compare(source: Path, target: Path) -> tuple[list[Entry], list[Problem]]:
         if path.name == FINDER_FILE:
             continue
         other = target / path.name
-        if path.is_symlink() or other.is_symlink():
-            # Relative links would stop working, and a link in the target may lead
-            # back to the source, which would then look like its own duplicate
-            problems.append(Problem(path, "a link, here or in the target directory"))
-        elif not os.path.lexists(other) and os.path.lexists(companion_path(other)):
-            # On exFAT, the move would overwrite it
-            name = companion_path(other).name
-            problems.append(Problem(path, f"the target has {name} without the file"))
-        elif not os.path.lexists(other):
-            entries.append(Entry(path, other, State.MISSING))
-        elif path.is_dir() and other.is_dir():
+        try:
+            decision = decide(inspect(path, other))
+        except OSError as e:
+            problems.append(Problem(path, str(e)))
+            continue
+        if isinstance(decision, str):
+            problems.append(Problem(path, decision))
+        elif decision is State.NESTED:
             nested_entries, nested_problems = compare(path, other)
             entries.extend(nested_entries)
             problems.extend(nested_problems)
-        elif path.is_file() and other.is_file():
-            try:
-                same = filecmp.cmp(path, other, shallow=False)
-            except OSError as e:
-                problems.append(Problem(path, str(e)))
-                continue
-            state = State.IDENTICAL if same else State.DIFFERENT
-            entries.append(Entry(path, other, state, siblings))
         else:
-            problems.append(Problem(path, "not the same kind as in the target"))
+            entries.append(Entry(path, other, decision, siblings))
     return entries, problems
 
 
-def find_locked(entries: list[Entry]) -> list[Problem]:
-    """Find directories which don't allow moving files out of them or into them"""
-    parents = {
-        parent
+def inspect(path: Path, other: Path) -> Found:
+    """Find out what's at both paths, reading the content only if both are files"""
+    source, target = find_kind(path), find_kind(other)
+    return Found(
+        source,
+        target,
+        locked=is_locked(path),
+        orphan=target is Kind.NOTHING and find_obstacle(other) is not None,
+        same=source is target is Kind.FILE and filecmp.cmp(path, other, shallow=False),
+    )
+
+
+def find_kind(path: Path) -> Kind:
+    """Find out what's at the path, without following a link"""
+    if path.is_symlink():
+        return Kind.LINK
+    if path.is_dir():
+        return Kind.DIRECTORY
+    if path.is_file():
+        return Kind.FILE
+    return Kind.OTHER if os.path.lexists(path) else Kind.NOTHING
+
+
+def is_locked(path: Path) -> bool:
+    """Tell if the file or directory can't be moved, e.g. it's locked in Finder"""
+    info = path.lstat()
+    # Only macOS has flags
+    has_lock = bool(getattr(info, "st_flags", 0) & LOCK_FLAGS)
+    # Moving a directory elsewhere changes the link to its parent inside of it
+    return has_lock or (
+        stat.S_ISDIR(info.st_mode) and not os.access(path, os.W_OK | os.X_OK)
+    )
+
+
+def find_locked(source: Path, entries: Iterable[Entry]) -> list[Problem]:
+    """Find directories which don't allow moving files out of them or into them
+
+    The source directory itself has to be movable to the Trash.
+    """
+    source = source.resolve()
+    parents = {source, source.parent} | {
+        parent.resolve()
         for entry in entries
         if entry.state is not State.IDENTICAL
         for parent in (entry.source.parent, entry.target.parent)
     }
     return [
-        Problem(parent, "not writable")
+        Problem(parent, "locked or not writable")
         for parent in sorted(parents)
-        if not os.access(parent, os.W_OK | os.X_OK)
+        if is_locked(parent)
     ]
 
 
@@ -104,16 +136,16 @@ def list_leftovers(directory: Path) -> set[Path]:
 
     return {
         root / name
-        for root, dirs, files in directory.walk(on_error=fail)
-        for name in (*files, *(name for name in dirs if (root / name).is_symlink()))
+        for root, _, files in directory.walk(on_error=fail)
+        for name in files
         if name != FINDER_FILE and not is_companion(root / name)
     }
 
 
 def is_companion(path: Path) -> bool:
     """Tell if the file only keeps metadata of another file next to it"""
-    owner = path.with_name(path.name.removeprefix("._"))
-    if not path.name.startswith("._") or not os.path.lexists(owner):
+    owner_name = path.name.removeprefix("._")
+    if owner_name in {"", path.name} or not os.path.lexists(path.parent / owner_name):
         return False
     if path.is_symlink() or not path.is_file():
         return False
@@ -121,22 +153,20 @@ def is_companion(path: Path) -> bool:
         return file.read(len(COMPANION_MAGIC)) == COMPANION_MAGIC
 
 
-def move_with_companion(move: Move) -> None:
-    """Move the file and its companion, without overwriting anything"""
-    source, target = companion_path(move.source), companion_path(move.target)
-    has_companion = is_companion(source)
-    move_safely(move.source, move.target)
-    # On exFAT, macOS has already moved it together with the file
-    if has_companion and os.path.lexists(source):
-        move_safely(source, target)
-
-
 def move_safely(source: Path, target: Path) -> None:
     """Move the file, unless there's something in its place
 
     Renaming would overwrite it, and that can't be undone.
     """
+    obstacle = find_obstacle(target)
+    if obstacle:
+        raise FileExistsError(f"{obstacle} already exists")
+    source.rename(target)
+
+
+def find_obstacle(target: Path) -> Path | None:
+    """Find what would be overwritten by moving a file to the target path"""
     for path in (target, companion_path(target)):
         if os.path.lexists(path):
-            raise FileExistsError(f"{path} already exists")
-    source.rename(target)
+            return path
+    return None

@@ -10,12 +10,64 @@ from pathlib import Path
 from cindy.plan import Move
 
 
+class Kind(Enum):
+    """What's at a path"""
+
+    NOTHING = auto()
+    FILE = auto()
+    DIRECTORY = auto()
+    LINK = auto()
+    OTHER = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class Found:
+    """What's under the same name in the source and in the target directory
+
+    Locked means that the source can't be moved. Orphan means that the target has only
+    a companion of the file. Same means that both are files with the same content.
+    """
+
+    source: Kind
+    target: Kind
+    locked: bool = False
+    orphan: bool = False
+    same: bool = False
+
+
 class State(Enum):
-    """What's in the target directory under the same name"""
+    """How the target directory differs under the same name"""
 
     MISSING = auto()
     IDENTICAL = auto()
     DIFFERENT = auto()
+    NESTED = auto()
+
+
+def decide(found: Found) -> State | str:
+    """Decide how to merge what was found, or explain why it can't be done"""
+    if found.source is found.target is Kind.DIRECTORY:
+        return State.NESTED
+    if found.same:
+        return State.IDENTICAL
+    return find_problem(found) or (
+        State.MISSING if found.target is Kind.NOTHING else State.DIFFERENT
+    )
+
+
+def find_problem(found: Found) -> str | None:
+    """Explain why what was found can't be moved, or return None if it can"""
+    kinds = {found.source, found.target}
+    if Kind.LINK in kinds:
+        # Relative links would stop working, and a link in the target may lead back to
+        # the source, which would then look like its own duplicate
+        return "a link, here or in the target directory"
+    if found.target is not Kind.NOTHING and kinds != {Kind.FILE}:
+        return "not the same kind as in the target"
+    if found.orphan:
+        # On exFAT, the move would overwrite it
+        return "the target has its ._ file, but not the file itself"
+    return "locked or not writable" if found.locked else None
 
 
 @dataclass(frozen=True, slots=True)

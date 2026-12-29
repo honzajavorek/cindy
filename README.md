@@ -8,7 +8,7 @@ The task is easier with a tool which takes a bunch of photos and sorts them to d
 
 ## Installation
 
-Cindy needs Python 3.15 or newer and [exiftool](https://exiftool.org/) 12.62 or newer in the path.
+Cindy runs only on macOS. It needs Python 3.15 or newer and [exiftool](https://exiftool.org/) 12.62 or newer in the path.
 
 ```bash
 $ brew install exiftool
@@ -39,12 +39,12 @@ What to expect:
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
 -   Directories, links, hidden files, and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
--   If any file can't be read, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
+-   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
 -   Screen recordings, e.g. `Screen Recording 2025-05-08 at 11.06.17.mov`, go to `recordings`, dated or not.
 -   Undated videos downloaded by yt-dlp go to `memes`: names starting with `Video by `, or ending with an ID in brackets, e.g. `Clip [aB3dE6gH9jK].mp4` or `Clip [1000000000000001].mp4`.
--   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2025-09-18/signal-2025-09-18-071526.jpeg`. Recognized are the names of Telegram (`photo_2025-02-07 09.31.14`), Signal (`signal-2025-09-18-071526`) and WhatsApp (`WhatsApp Image 2025-11-04 at 12.36.48`). Files named otherwise, e.g. `IMG_1234.jpg`, go by the date they were modified if macOS noted that Signal or Telegram saved them. Where there's no `xattr`, e.g. on Linux, only names count. Either date is roughly when the file was sent or saved, not when the photo was taken.
+-   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2025-09-18/signal-2025-09-18-071526.jpeg`. Recognized are the names of Telegram (`photo_2025-02-07 09.31.14`), Signal (`signal-2025-09-18-071526`) and WhatsApp (`WhatsApp Image 2025-11-04 at 12.36.48`). Files named otherwise, e.g. `IMG_1234.jpg`, go by the date they were modified if macOS noted that Signal or Telegram saved them. Either date is roughly when the file was sent or saved, not when the photo was taken.
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 
@@ -65,7 +65,9 @@ What to expect:
 -   Files are only moved and renamed, never copied or changed. That's why both directories must be on the same disk.
 -   Files are compared only if they have the same name and are in the same subdirectory.
 -   In the end, the first directory goes to the Trash as a whole, with the identical files and `.DS_Store` files in it. This needs macOS 15 or newer.
--   If there's any problem, e.g. a link in a subdirectory which is in both, or a file named as a directory, Cindy lists the problems and moves nothing.
+-   Merging is all or nothing. Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
+-   If anything fails later, or you press Ctrl+C or close the terminal, Cindy moves everything back. It only renames files, so this takes no extra space on the disk.
+-   If Cindy can't even do that, e.g. because of a power cut, each file is still in one of the directories. Run the same command again to finish the merge.
 -   The rules about `foto` and `--force` apply to both directories.
 
 To sort a directory called `merge` or `sort`, use `cindy ./merge`.

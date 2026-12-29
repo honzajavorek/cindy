@@ -1,14 +1,16 @@
 """Runs whole merges on temporary directories, with a made-up Trash"""
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
+from conftest import set_lock
 
-from cindy import __main__, touchid, trash
+from cindy import __main__, touchid, transaction, trash
 from cindy.__main__ import main
 
 
@@ -45,14 +47,14 @@ def trashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def source(tmp_path: Path) -> Path:
-    path = tmp_path / "from"
+    path = tmp_path.resolve() / "from"
     path.mkdir()
     return path
 
 
 @pytest.fixture
 def target(tmp_path: Path) -> Path:
-    path = tmp_path / "to"
+    path = tmp_path.resolve() / "to"
     path.mkdir()
     return path
 
@@ -182,12 +184,12 @@ def test_refuses_another_disk(
     source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(source, {"x.jpg": "x"})
-    stat = Path.stat
+    original = Path.stat
 
     def stat_on_another_disk(
         path: Path, *, follow_symlinks: bool = True
     ) -> os.stat_result:
-        result = stat(path, follow_symlinks=follow_symlinks)
+        result = original(path, follow_symlinks=follow_symlinks)
         if path != target.resolve():
             return result
         return os.stat_result((*result[:2], result.st_dev + 1, *result[3:10]))
@@ -263,8 +265,41 @@ def test_moves_nothing_if_a_directory_is_not_writable(
         path.chmod(0o755)
 
     assert result.exit_code == 1
-    assert f"Problem with {path}: not writable\n" in result.output
+    assert f"Problem with {path.resolve()}: locked or not writable\n" in result.output
     assert read(target) == {"both/same.jpg": "same"}
+
+
+def test_moves_nothing_if_a_whole_directory_cannot_be_moved(
+    source: Path, target: Path
+) -> None:
+    write(source, {"a.jpg": "a", "only/x.jpg": "x"})
+    (source / "only").chmod(0o555)
+    try:
+        result = run(source, target)
+    finally:
+        (source / "only").chmod(0o755)
+
+    assert result.exit_code == 1
+    assert "only: locked or not writable\n" in result.output
+    assert read(target) == {}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has flags")
+@pytest.mark.parametrize("locked", ["b.jpg", "both", "."])
+def test_moves_nothing_if_something_is_locked_in_finder(
+    locked: str, source: Path, target: Path
+) -> None:
+    write(source, {"a.jpg": "a", "b.jpg": "from", "both/x.jpg": "x"})
+    write(target, {"b.jpg": "to", "both/y.jpg": "y"})
+    set_lock(source / locked, "uchg")
+    try:
+        result = run(source, target)
+    finally:
+        set_lock(source / locked, "nouchg")
+
+    assert result.exit_code == 1
+    assert "locked or not writable\n" in result.output
+    assert read(target) == {"b.jpg": "to", "both/y.jpg": "y"}
 
 
 def test_does_not_overwrite_a_file_which_appears_during_the_merge(
@@ -282,9 +317,9 @@ def test_does_not_overwrite_a_file_which_appears_during_the_merge(
     result = run(source, target)
 
     assert result.exit_code == 1
-    assert "b.jpg already exists. Moved 1 of 2" in result.output
-    assert read(source) == {"b.jpg": "b"}
-    assert read(target) == {"a.jpg": "a", "b.jpg": "appeared"}
+    assert "b.jpg already exists. Everything was moved back" in result.output
+    assert read(source) == {"a.jpg": "a", "b.jpg": "b"}
+    assert read(target) == {"b.jpg": "appeared"}
 
 
 @pytest.mark.parametrize("link", [True, False])
@@ -298,10 +333,11 @@ def test_does_not_trash_what_appears_during_the_merge(
     rename = Path.rename
 
     def rename_and_add(path: Path, new_path: Path) -> Path:
-        if link:
-            (source / "late").symlink_to(target)
-        else:
-            write(source, {"late": "late"})
+        late = source / "late"
+        if link and not late.is_symlink():
+            late.symlink_to(target)
+        elif not link:
+            late.write_text("late")
         return rename(path, new_path)
 
     monkeypatch.setattr(Path, "rename", rename_and_add)
@@ -311,6 +347,8 @@ def test_does_not_trash_what_appears_during_the_merge(
     assert result.exit_code == 1
     assert "late appeared during the merge" in result.output
     assert os.path.lexists(source / "late")
+    assert (source / "a.jpg").read_text() == "a"
+    assert read(target) == {}
 
 
 def test_does_not_trash_what_cannot_be_listed(
@@ -321,9 +359,12 @@ def test_does_not_trash_what_cannot_be_listed(
     rename = Path.rename
 
     def rename_and_lock(path: Path, new_path: Path) -> Path:
-        result = rename(path, new_path)
-        path.parent.chmod(0)
-        return result
+        if path.parent.stat().st_mode & 0o777:
+            result = rename(path, new_path)
+            path.parent.chmod(0)
+            return result
+        path.parent.chmod(0o755)
+        return rename(path, new_path)
 
     monkeypatch.setattr(Path, "rename", rename_and_lock)
     try:
@@ -334,6 +375,115 @@ def test_does_not_trash_what_cannot_be_listed(
     assert result.exit_code == 1
     assert "Permission denied" in result.output
     assert source.is_dir()
+
+
+def snapshot(directory: Path) -> dict[str, tuple[int, int]]:
+    """Tell files apart by what stays the same when they're only moved"""
+    return {
+        str(path.relative_to(directory)): (path.lstat().st_ino, path.lstat().st_size)
+        for path in directory.rglob("*")
+    }
+
+
+FROM = {
+    "a.jpg": "a",
+    "._a.jpg": "\x00\x05\x16\x07 metadata",
+    "both/same.jpg": "same",
+    "both/x.jpg": "from",
+    "both/z.jpg": "z",
+    "only/deep/y.jpg": "y",
+}
+TO = {"both/same.jpg": "same", "both/x.jpg": "to"}
+
+
+@pytest.mark.parametrize("failing", range(1, 6))
+@pytest.mark.parametrize("error", [OSError("Unplugged"), KeyboardInterrupt()])
+@pytest.mark.parametrize("before", [True, False])
+def test_moves_everything_back_if_any_move_fails(  # noqa: PLR0913, PLR0917
+    failing: int,
+    error: BaseException,
+    before: bool,  # noqa: FBT001
+    source: Path,
+    target: Path,
+    trashed: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write(source, FROM)
+    write(target, TO)
+    snapshots = snapshot(source), snapshot(target)
+    rename = Path.rename
+    count = 0
+
+    def rename_or_fail(path: Path, new_path: Path) -> Path:
+        nonlocal count
+        count += 1
+        if count != failing:
+            return rename(path, new_path)
+        if not before:
+            rename(path, new_path)
+        raise error
+
+    monkeypatch.setattr(Path, "rename", rename_or_fail)
+
+    result = run(source, target)
+
+    assert count >= failing
+    assert result.exit_code == 1
+    assert "Everything was moved back\n" in result.output
+    assert (snapshot(source), snapshot(target)) == snapshots
+    assert read(trashed) == {}
+
+
+@pytest.mark.parametrize("number", transaction.SIGNALS)
+def test_moves_everything_back_if_stopped(
+    number: signal.Signals,
+    source: Path,
+    target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write(source, FROM)
+    write(target, TO)
+    snapshots = snapshot(source), snapshot(target)
+    handlers = [signal.getsignal(number) for number in transaction.SIGNALS]
+    rename = Path.rename
+
+    def rename_and_stop(path: Path, new_path: Path) -> Path:
+        # Repeatedly, so also while moving back
+        result = rename(path, new_path)
+        signal.raise_signal(number)
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename_and_stop)
+
+    result = run(source, target)
+
+    assert "Interrupted. Everything was moved back\n" in result.output
+    assert (snapshot(source), snapshot(target)) == snapshots
+    assert [signal.getsignal(number) for number in transaction.SIGNALS] == handlers
+
+
+def test_says_what_could_not_be_moved_back(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"a.jpg": "a", "b.jpg": "b", "c.jpg": "c"})
+    rename = Path.rename
+
+    def rename_or_fail(path: Path, new_path: Path) -> Path:
+        if path == source / "c.jpg" or path == target / "b.jpg":
+            raise OSError("Unplugged")
+        return rename(path, new_path)
+
+    monkeypatch.setattr(Path, "rename", rename_or_fail)
+
+    result = run(source, target)
+
+    assert result.exit_code == 1
+    assert f"Problem with {target / 'b.jpg'}: belongs to {source / 'b.jpg'}, but " in (
+        result.output
+    )
+    assert "Some files couldn't be moved back, see above\n" in result.output
+    assert read(source) == {"a.jpg": "a", "c.jpg": "c"}
+    assert read(target) == {"b.jpg": "b"}
 
 
 def test_needs_trash_before_it_moves_anything(
@@ -359,7 +509,7 @@ def test_says_if_trash_fails(
     target: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    write(source, {"x.jpg": "x"})
+    write(source, {"x.jpg": "x", "new.jpg": "new"})
     write(target, {"x.jpg": "x"})
     monkeypatch.setattr(trash, "COMMAND", ("sh", "-c", script))
 
@@ -367,7 +517,8 @@ def test_says_if_trash_fails(
 
     assert result.exit_code == 1
     assert reason in result.output
-    assert read(source) == {"x.jpg": "x"}
+    assert read(source) == {"x.jpg": "x", "new.jpg": "new"}
+    assert read(target) == {"x.jpg": "x"}
 
 
 @pytest.mark.parametrize("allowed", ["from", "to"])
@@ -431,6 +582,7 @@ def test_companions_follow_their_files(
             "same.jpg": "same",
             "._same.jpg": COMPANION + "same",
             "._orphan.jpg": COMPANION + "orphan",
+            "._": COMPANION,
             "text": "text",
             "._text": "not a companion",
         },
@@ -449,6 +601,7 @@ def test_companions_follow_their_files(
         "same.jpg": "same",
         "._same.jpg": "other",
         "._orphan.jpg": COMPANION + "orphan",
+        "._": COMPANION,
         "text": "text",
         "._text": "not a companion",
     }
@@ -459,7 +612,7 @@ def test_companions_follow_their_files(
 
 
 def test_link_or_directory_is_not_a_companion(source: Path, target: Path) -> None:
-    write(source, {"x": "x", "._x/y": "y", "z": "z"})
+    write(source, {"x": COMPANION, "._x/y": "y", "z": "z"})
     (source / "._z").symlink_to("x")
 
     result = run(source, target)
@@ -496,7 +649,9 @@ def test_does_not_overwrite_companion_without_a_file(
     result = run(source, target)
 
     assert result.exit_code == 1
-    assert "x.jpg: the target has ._x.jpg without the file\n" in result.output
+    assert (
+        "x.jpg: the target has its ._ file, but not the file itself\n" in result.output
+    )
     assert read(source) == {"x.jpg": "x"}
 
 

@@ -3,11 +3,58 @@ from pathlib import Path
 
 import pytest
 
-from cindy.merge import Entry, MergePlan, State, number_path, plan_merge
+from cindy.merge import (
+    Entry,
+    Found,
+    Kind,
+    MergePlan,
+    State,
+    decide,
+    number_path,
+    plan_merge,
+)
 from cindy.plan import Move
 
 SOURCE = Path("from/x.jpg")
 TARGET = Path("to/x.jpg")
+
+
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        (Found(Kind.FILE, Kind.NOTHING), State.MISSING),
+        (Found(Kind.DIRECTORY, Kind.NOTHING), State.MISSING),
+        (Found(Kind.OTHER, Kind.NOTHING), State.MISSING),
+        (Found(Kind.DIRECTORY, Kind.DIRECTORY), State.NESTED),
+        (Found(Kind.DIRECTORY, Kind.DIRECTORY, locked=True), State.NESTED),
+        (Found(Kind.FILE, Kind.FILE, same=True), State.IDENTICAL),
+        (Found(Kind.FILE, Kind.FILE, same=True, locked=True), State.IDENTICAL),
+        (Found(Kind.FILE, Kind.FILE), State.DIFFERENT),
+    ],
+)
+def test_decide(found: Found, expected: State) -> None:
+    assert decide(found) is expected
+
+
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        (Found(Kind.LINK, Kind.NOTHING), "a link"),
+        (Found(Kind.LINK, Kind.LINK), "a link"),
+        (Found(Kind.FILE, Kind.LINK), "a link"),
+        (Found(Kind.FILE, Kind.DIRECTORY), "not the same kind"),
+        (Found(Kind.DIRECTORY, Kind.FILE), "not the same kind"),
+        (Found(Kind.OTHER, Kind.OTHER), "not the same kind"),
+        (Found(Kind.FILE, Kind.NOTHING, orphan=True), "the target has its ._ file"),
+        (Found(Kind.FILE, Kind.NOTHING, locked=True), "locked"),
+        (Found(Kind.FILE, Kind.FILE, locked=True), "locked"),
+    ],
+)
+def test_decide_explains_problems(found: Found, expected: str) -> None:
+    decision = decide(found)
+
+    assert isinstance(decision, str)
+    assert decision.startswith(expected)
 
 
 def test_missing_file_moves_under_the_same_name() -> None:
