@@ -10,7 +10,9 @@ from cindy.filedates import set_dates
 def test_sets_both_dates(tmp_path: Path) -> None:
     path = tmp_path / "x"
     path.touch()
-    taken = datetime(2001, 2, 3, 4, 5, 6, 500_000, tzinfo=UTC)
+    # In the future, because an earlier date of modification moves the one of
+    # creation back on APFS, without it being set
+    taken = datetime(2041, 2, 3, 4, 5, 6, 500_000, tzinfo=UTC)
 
     set_dates(path, taken)
 

@@ -132,6 +132,12 @@ class Library:
         return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+@pytest.fixture(autouse=True)
+def _no_finger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make sure no test asks for a real finger"""
+    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo Not expected"))
+
+
 @pytest.fixture
 def library(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -182,12 +188,23 @@ def test_pulls_and_trashes(library: Library, target: Path, prompts: Path) -> Non
         "IMG_2.HEIC": "two",
         "IMG_2.MOV": "live",
     }
-    info = (target / "IMG_1.HEIC").stat()
-    taken = (NOW - timedelta(days=3)).timestamp()
-    assert (info.st_birthtime, info.st_mtime) == (taken, taken)
     assert library.log("trashed_ids") == [["A", "B"]]
     assert prompts.read_text() == ("move 2 items to Recently Deleted in Apple Photos\n")
     assert "Moved 2 items to Recently Deleted" in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_sets_dates_to_when_taken(library: Library, target: Path) -> None:
+    # In the future, as with a wrong clock of a camera, because an earlier date of
+    # modification moves the one of creation back on APFS, without it being set
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=-3)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    info = (target / "IMG_1.HEIC").stat()
+    taken = (NOW + timedelta(days=3)).timestamp()
+    assert (info.st_birthtime, info.st_mtime) == (taken, taken)
 
 
 @pytest.mark.usefixtures("prompts")

@@ -50,9 +50,10 @@ What to expect:
 
 Cindy never deletes or overwrites anything. If it needs to get rid of a file, it moves it to the Trash.
 
-Sorting and merging are all or nothing (pulling is, for each item). If anything fails, or you press Ctrl+C or close the terminal, Cindy moves everything back.
+Sorting and merging are all or nothing. If anything fails, or you press Ctrl+C or close the terminal, Cindy moves everything back.
 It only renames files, so this takes no extra space on the disk. Empty directories it has created go to the Trash.
 If Cindy can't even do that, e.g. because of a power cut, no file is lost. Run the same command again to finish.
+Pulling from Apple Photos is all or nothing for each item instead, see below.
 
 ### Merging directories
 
