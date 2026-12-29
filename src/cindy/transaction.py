@@ -86,9 +86,14 @@ class Transaction:
         move_safely(source, target)
         rename.is_done = True
 
-    def undo(self) -> list[Problem]:
-        """Move everything back, the last one first, and return what couldn't be"""
+    def undo(self) -> tuple[list[Problem], list[Problem]]:
+        """Move everything back, the last one first
+
+        Returns files which couldn't be moved back, and separately empty directories
+        which couldn't be moved to the Trash.
+        """
         problems: list[Problem] = []
+        empty: list[Problem] = []
         for rename in reversed(self.renames):
             source, target = rename.source, rename.target
             if not rename.is_done and os.path.lexists(source):
@@ -96,7 +101,7 @@ class Transaction:
                 continue
             # On exFAT, the move would overwrite the companion, too. Those moved
             # separately are back already, and the disk isn't exFAT
-            in_the_way = {source, companion_path(source)} - self.companions
+            in_the_way = {source} | ({companion_path(source)} - self.companions)
             taken = [path for path in sorted(in_the_way) if os.path.lexists(path)]
             if taken:
                 reason = f"belongs to {source}, but {taken[0]} already exists"
@@ -112,5 +117,5 @@ class Transaction:
                 if directory.exists() and not list_leftovers(directory):
                     move_to_trash(directory)
             except (OSError, TrashError) as e:
-                problems.append(Problem(directory, f"an empty directory stays, {e}"))
-        return problems
+                empty.append(Problem(directory, f"an empty directory stays, {e}"))
+        return problems, empty

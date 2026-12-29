@@ -1,6 +1,7 @@
 """Runs the whole program with real exiftool on temporary directories"""
 
 import os
+import signal
 import struct
 import subprocess
 import time
@@ -486,7 +487,47 @@ def test_says_if_new_directory_cannot_be_trashed(
 
     assert result.exit_code == 1
     assert "2024-05-01: an empty directory stays, Could not move" in result.output
+    assert "Everything was moved back, but empty directories stay" in result.output
     assert tree(tmp_path) == {"a.jpg"}
+
+
+@pytest.mark.parametrize("stopped_by", ["a.jpg", "b.jpg"])
+def test_moves_everything_back_if_stopped(
+    stopped_by: str,
+    tmp_path: Path,
+    make_photo: MakePhoto,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    rename = Path.rename
+
+    def rename_and_stop(source: Path, target: Path) -> Path:
+        if source == tmp_path / stopped_by:
+            signal.raise_signal(signal.SIGINT)
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", rename_and_stop)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Interrupted. Everything was moved back\n" in result.output
+    assert {path.name for path in tmp_path.iterdir()} == {"a.jpg", "b.jpg"}
+
+
+def test_moves_nothing_if_there_is_an_impostor_of_a_companion(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "._b.jpg").touch()
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Problem with b.jpg: ._b.jpg is named like a file where" in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "._b.jpg"}
 
 
 def test_companions_follow_their_files(tmp_path: Path, make_photo: MakePhoto) -> None:

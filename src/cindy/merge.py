@@ -9,6 +9,8 @@ from pathlib import Path
 
 from cindy.plan import Move
 
+IMPOSTOR = "named like a file where macOS keeps metadata, but it's something else"
+
 
 class Kind(Enum):
     """What's at a path"""
@@ -50,7 +52,7 @@ def decide(found: Found) -> State | str:
     """Decide how to merge what was found, or explain why it can't be done"""
     if found.impostor:
         # On exFAT, macOS moves it with the other file, and may delete it
-        return "named like a file where macOS keeps metadata, but it's something else"
+        return IMPOSTOR
     if found.source is found.target is Kind.DIRECTORY:
         return State.NESTED
     if found.same:

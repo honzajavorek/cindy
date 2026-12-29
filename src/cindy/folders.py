@@ -81,8 +81,7 @@ def inspect(path: Path, other: Path) -> Found:
         target,
         locked=is_locked(path),
         orphan=target is Kind.NOTHING and find_obstacle(other) is not None,
-        # Real companions aren't inspected at all
-        impostor=has_owner(path),
+        impostor=is_impostor(path),
         same=source is target is Kind.FILE and filecmp.cmp(path, other, shallow=False),
     )
 
@@ -147,6 +146,11 @@ def has_owner(path: Path) -> bool:
     return owner_name not in {"", path.name} and os.path.lexists(
         path.parent / owner_name
     )
+
+
+def is_impostor(path: Path) -> bool:
+    """Tell if the file is only named like a companion of another file next to it"""
+    return os.path.lexists(path) and has_owner(path) and not is_companion(path)
 
 
 def is_companion(path: Path) -> bool:

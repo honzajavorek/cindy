@@ -632,6 +632,29 @@ def test_undo_does_not_overwrite_what_appears_during_the_merge(
     assert read(target) == {"a.jpg": "a"}
 
 
+def test_undo_does_not_overwrite_a_new_companion(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"a.jpg": "a", "._a.jpg": COMPANION + "old", "b.jpg": "b"})
+    rename = Path.rename
+
+    def rename_or_fail(path: Path, new_path: Path) -> Path:
+        if path.name == "b.jpg":
+            write(source, {"._a.jpg": COMPANION + "new"})
+            raise OSError("Unplugged")
+        return rename(path, new_path)
+
+    monkeypatch.setattr(Path, "rename", rename_or_fail)
+
+    result = run(source, target)
+
+    assert result.exit_code == 1
+    assert f"but {source / '._a.jpg'} already exists\n" in result.output
+    assert "Some files couldn't be moved back" in result.output
+    assert read(source)["._a.jpg"] == COMPANION + "new"
+    assert read(target) == {"._a.jpg": COMPANION + "old"}
+
+
 def test_stopping_while_trashing_is_too_late(
     source: Path, target: Path, trashed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

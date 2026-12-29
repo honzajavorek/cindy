@@ -15,10 +15,11 @@ from cindy.folders import (
     find_obstacle,
     find_overlap,
     is_companion,
+    is_impostor,
     is_locked,
     list_leftovers,
 )
-from cindy.merge import plan_merge
+from cindy.merge import IMPOSTOR, companion_path, plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.quarantine import read_apps
@@ -89,6 +90,7 @@ def sort(images_dir: Path, *, force: bool) -> None:
             click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
             transaction.make_directory(move.target.parent)
             transaction.move(move)
+        transaction.check_stopped()
 
 
 @main.command()
@@ -165,14 +167,15 @@ def all_or_nothing() -> Iterator[Transaction]:
 
 def undo(transaction: Transaction, reason: str) -> NoReturn:
     """Move everything back and stop with an error"""
-    problems = transaction.undo()
-    for problem in problems:
+    problems, empty = transaction.undo()
+    for problem in (*problems, *empty):
         click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
-    result = (
-        "Some files couldn't be moved back, see above"
-        if problems
-        else "Everything was moved back"
-    )
+    if problems:
+        result = "Some files couldn't be moved back, see above"
+    elif empty:
+        result = "Everything was moved back, but empty directories stay, see above"
+    else:
+        result = "Everything was moved back"
     raise click.ClickException(f"{reason}. {result}")
 
 
@@ -231,6 +234,9 @@ def find_conflict(move: Move) -> str | None:
     """Explain why the move can't be done, or return None if it can"""
     if is_locked(move.source):
         return "locked"
+    companion = companion_path(move.source)
+    if is_impostor(companion):
+        return f"{companion.name} is {IMPOSTOR}"
     base = move.source.parent
     target = move.target.relative_to(base)
     # Outermost first, leaving out the last one, which is the base itself
