@@ -13,7 +13,8 @@
 //             prints {"id", "index", "result": "done" | "failed" | "no space",
 //             "reason" (only if failed)} of each. Stops after "no space".
 //             Files which failed may stay incomplete.
-//   trash     reads IDs, one per line, prints {"result": "done" | "declined"}
+//   trash     reads IDs, one per line, prints {"result": "done" | "declined"}.
+//             A burst with its cover among them needs all its shots among them
 //
 // Any command prints only {"result": "refused"} if it has no access to Photos.
 import Foundation
@@ -419,10 +420,23 @@ func trash() {
     if !assets(found).allSatisfy({ $0.canPerform(.delete) }) {
         fail("some items can't be deleted")
     }
+    // Trashing the cover of a burst trashes all its shots. Passing them too would
+    // make macOS count them twice in its confirmation
+    let requested = Set(ids)
+    let covered = Set(assets(found).filter { $0.representsBurst }.compactMap { $0.burstIdentifier })
+    for burst in covered {
+        let shots = assets(PHAsset.fetchAssets(withBurstIdentifier: burst, options: fetchOptions()))
+        if !shots.allSatisfy({ requested.contains($0.localIdentifier) }) {
+            fail("not all shots of a burst are to be trashed")
+        }
+    }
+    let targets = assets(found).filter {
+        $0.representsBurst || $0.burstIdentifier.map(covered.contains) != true
+    }
     do {
         // macOS asks the user, and moves the items to Recently Deleted
         try PHPhotoLibrary.shared().performChangesAndWait {
-            PHAssetChangeRequest.deleteAssets(found)
+            PHAssetChangeRequest.deleteAssets(targets as NSArray)
         }
         emit(["result": "done"])
     } catch PHPhotosError.userCancelled {

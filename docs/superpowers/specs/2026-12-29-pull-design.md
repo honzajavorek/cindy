@@ -35,6 +35,7 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
 - Before trashing, Cindy looks the downloaded items up again, and checks that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
 - A burst is trashed only if every shot of it which this lookup finds passes. Otherwise the whole burst stays, with one problem line about it.
+- The script checks again that all shots of a burst whose cover it's about to trash were asked for, else it trashes nothing. Then it passes to macOS only the cover of the burst.
 - A shot which iCloud hasn't brought to the Mac yet can't be seen, so the README tells the user to let syncing finish first when there's a burst. Cindy doesn't wait for it.
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
@@ -58,7 +59,7 @@ Tried on macOS 27.3 with a real library, only reading from it:
 
 Trying the finished command, one photo was moved to Recently Deleted, and an edited photo and a video were downloaded.
 
-Bursts, tried by hand on macOS 27.3: `deleteAssets` on only the cover shot moves the whole burst to Recently Deleted, on another shot just that one. Recover restores the burst as a unit. Not tried yet: trashing a whole burst by `cindy pull`.
+Bursts, tried by hand on macOS 27.3: `deleteAssets` on only the cover shot moves the whole burst to Recently Deleted, on another shot just that one. Recover restores the burst as a unit. Passing all 40 shots of a burst, cover included, made the confirmation of macOS say "79 photos: 40 from one burst and 39 others", evidently counting the other shots twice. Not tried yet: trashing a whole burst by `cindy pull`.
 
 Shots which aren't the cover, hidden ones and picks get no handling of their own.
 
