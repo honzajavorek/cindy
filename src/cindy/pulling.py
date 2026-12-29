@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cindy import photos
 from cindy.filedates import set_dates
-from cindy.folders import move_safely
+from cindy.folders import move_safely, unhide
 from cindy.journal import Journal
 from cindy.pull import (
     Download,
@@ -129,6 +129,7 @@ def use_present(
     for number, name in present.items():
         download = downloads[number]
         path = directory / name
+        unhide(path)
         files.setdefault(download.item.id, []).append((path, path.stat().st_size))
         journal.detail(
             f"Already there: {name}, not downloaded, of {describe(download.item)}, "
@@ -231,9 +232,11 @@ def keep_file(
             and path.is_file()
             and is_same(path, temporary, download)
         ):
+            unhide(path)
             return path, True
     path = directory / choose_name(download.name, names)
     move_safely(temporary, path)
+    unhide(path)
     return path, False
 
 

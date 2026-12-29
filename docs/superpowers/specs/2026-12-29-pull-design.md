@@ -32,7 +32,7 @@ The rule about `foto` in the path doesn't apply and there's no `--force`, becaus
 
 Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing for each item instead:
 
-- Each file is downloaded under a hidden temporary name in the same directory. It gets its real name only if its size is what Apple Photos says it should be. The rename never overwrites anything.
+- Each file is downloaded under a temporary name, `cindy-pull-<32 hex digits>.part`, in the same directory. The name doesn't start with a dot: iCloud Drive hides such a file within seconds, and it stays hidden after the rename. A file which gets its name, or one already there which counts as a download, has the hidden flag cleared. Sorting skips temporary names, and the next pull trashes leftovers, also those of earlier versions with a dot. It gets its real name only if its size is what Apple Photos says it should be. The rename never overwrites anything.
 - An item is done only when all its files are. Otherwise it stays in Apple Photos, Cindy lists it as a problem, and goes on with the next one. In the end, Cindy exits with an error.
 - An item with a kind of file Cindy doesn't know, or without the original, is a problem, too, and so is an adjusted item without the edited version, other than unedited slow motion. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
 - Before trashing, Cindy looks the downloaded items up again, and checks that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.

@@ -38,7 +38,7 @@ What to expect:
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
--   Logs of `cindy pull`, directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
+-   Logs and incomplete downloads of `cindy pull`, directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
@@ -98,6 +98,7 @@ What to expect:
 -   While downloading, Cindy shows a progress bar with the number of files and items done, their size, and a rough estimate of the time left. The bar moves after each file, so it stands still while only long videos are left. It's left out if the terminal isn't there, e.g. errors are redirected to a file.
 -   What happens to each file is written to a log in the directory, e.g. `cindy-pull 2026-05-01 at 14.03.05.log`, together with everything the terminal shows. Each run has its own. `--dry-run` writes none. Sorting leaves the logs where they are, merging moves them like other files.
 -   Problems and warnings, including whatever `photos.swift` or macOS print as errors, show up as they happen. Problems are listed again in the end.
+-   A file being downloaded is called e.g. `cindy-pull-0f3a….part` until it's complete. Downloaded files, and those already there which count as them, are never left hidden in Finder.
 -   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If a downloaded file turns out to be identical to one already there, Cindy uses that one and moves the new download to the Trash, so running it again adds no copies.
 -   Hidden photos, shared albums, audio and items you can't delete stay where they are.
 -   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size.

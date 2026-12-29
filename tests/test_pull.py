@@ -382,8 +382,11 @@ def test_keep_bursts_whole_keeps_a_burst_with_a_shot_which_is_not_ready() -> Non
 def test_temporary_name_is_recognized() -> None:
     name = temporary_name("0123456789abcdef0123456789abcdef")
 
-    assert name == ".cindy-pull-0123456789abcdef0123456789abcdef.part"
+    # Without a dot, or iCloud Drive would hide the file
+    assert name == "cindy-pull-0123456789abcdef0123456789abcdef.part"
     assert is_temporary_name(name)
+    # As earlier versions named them
+    assert is_temporary_name(f".{name}")
 
 
 @pytest.mark.parametrize(
@@ -393,9 +396,9 @@ def test_temporary_name_is_recognized() -> None:
         ".cindy-pull-.part",
         ".cindy-pull-0123.part",
         ".cindy-pull-0123456789abcdef0123456789abcdef.part.jpg",
-        "._.cindy-pull-0123456789abcdef0123456789abcdef.part",
-        "cindy-pull-0123456789abcdef0123456789abcdef.part",
-        ".cindy-pull-0123456789ABCDEF0123456789ABCDEF.part",
+        "._cindy-pull-0123456789abcdef0123456789abcdef.part",
+        "..cindy-pull-0123456789abcdef0123456789abcdef.part",
+        "cindy-pull-0123456789ABCDEF0123456789ABCDEF.part",
     ],
 )
 def test_other_names_are_not_temporary(name: str) -> None:

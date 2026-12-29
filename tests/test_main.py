@@ -751,3 +751,16 @@ def test_leaves_logs_of_pulls(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert f"Skipping {log.name}: a log of cindy pull" in result.output
     assert log.exists()
+
+
+def test_leaves_incomplete_downloads_of_pulls(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    name = f"cindy-pull-{'0' * 32}.part"
+    make_photo(name, CreateDate="2024:05:01 10:00:00")
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert f"Skipping {name}: an incomplete download of cindy pull" in result.output
+    assert tree(tmp_path) == {name}

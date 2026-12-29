@@ -65,8 +65,9 @@ LEFT_OUT = frozenset(
 # Seconds, of dates on the coarsest disks, i.e. FAT
 DATE_PRECISION = 2
 
-# Of files being downloaded, exactly as temporary_name() makes them
-TEMPORARY_NAME = re.compile(r"\.cindy-pull-[0-9a-f]{32}\.part")
+# Of files being downloaded, exactly as temporary_name() makes them, or made them with
+# a dot before
+TEMPORARY_NAME = re.compile(r"\.?cindy-pull-[0-9a-f]{32}\.part")
 
 # Of logs of pulls, exactly as log_name() and choose_name() make them
 LOG_NAME = re.compile(
@@ -274,8 +275,11 @@ def keep_bursts_whole(
 
 
 def temporary_name(token: str) -> str:
-    """Name a file which is being downloaded, the token being 32 hex digits"""
-    return f".cindy-pull-{token}.part"
+    """Name a file which is being downloaded, the token being 32 hex digits
+
+    Not starting with a dot: iCloud Drive hides such a file, also after it's renamed.
+    """
+    return f"cindy-pull-{token}.part"
 
 
 def is_temporary_name(name: str) -> bool:

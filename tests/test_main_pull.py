@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import sys
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -19,7 +20,7 @@ NOW = datetime.now(UTC).replace(microsecond=0)
 
 # Stands in for photos.swift. What it does is described by library.json next to it
 FAKE = r"""
-import json, os, signal, sys, time
+import json, os, signal, stat, sys, time
 from datetime import datetime
 from pathlib import Path
 
@@ -78,11 +79,13 @@ elif command == "download":
         content = state["files"][key].encode()
         with open(job["path"], "xb") as file:
             file.write(content if action == "done" else content[:1])
+        if state["hide"]:
+            os.chflags(job["path"], stat.UF_HIDDEN)
         answer = {key: job[key] for key in ("id", "index", "rendered")}
         answer["result"] = action
         if action == "interrupt":
             # Once the earlier files have their names
-            while len(list(Path(job["path"]).parent.glob(".cindy-pull-*"))) > 1:
+            while len(list(Path(job["path"]).parent.glob("cindy-pull-*"))) > 1:
                 time.sleep(0.01)
             os.kill(os.getppid(), signal.SIGINT)
             time.sleep(10)
@@ -123,6 +126,7 @@ class Library:
         self.trash = "done"
         self.lookup_fails = False
         self.reverse = False
+        self.hide = False
         self.warnings: dict[str, str] = {}
 
     def add(
@@ -314,7 +318,7 @@ def test_rejects_missing_and_unwritable_directory(
 def test_dry_run_changes_nothing(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "x" * 1_000_000), days_old=3)
     library.add("B", ("IMG_2.HEIC", "x" * 500_000), days_old=1)
-    leftover = target / f".cindy-pull-{'0' * 32}.part"
+    leftover = target / f"cindy-pull-{'0' * 32}.part"
     leftover.write_text("half")
 
     result = library.run(target, "--dry-run")
@@ -431,11 +435,11 @@ def test_script_crashes(library: Library, target: Path, trashed: Path) -> None:
 def test_trashes_leftovers_of_a_crash(
     library: Library, target: Path, trashed: Path
 ) -> None:
-    leftover = target / f".cindy-pull-{'0' * 32}.part"
+    leftover = target / f"cindy-pull-{'0' * 32}.part"
     leftover.write_text("half")
-    (target / ".cindy-pull-mine.part").write_text("mine")
-    (target / f".cindy-pull-{'1' * 32}.part").mkdir()
-    (target / f".cindy-pull-{'2' * 32}.part").symlink_to(".cindy-pull-mine.part")
+    (target / "cindy-pull-mine.part").write_text("mine")
+    (target / f"cindy-pull-{'1' * 32}.part").mkdir()
+    (target / f"cindy-pull-{'2' * 32}.part").symlink_to("cindy-pull-mine.part")
 
     result = library.run(target)
 
@@ -445,11 +449,23 @@ def test_trashes_leftovers_of_a_crash(
     assert len(list(target.iterdir())) == 4
 
 
+def test_trashes_leftovers_under_the_old_hidden_name(
+    library: Library, target: Path, trashed: Path
+) -> None:
+    leftover = target / f".cindy-pull-{'0' * 32}.part"
+    leftover.write_text("half")
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(trashed) == {leftover.name: "half"}
+
+
 def test_stops_if_leftovers_cannot_be_trashed(
     library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     library.add("A", ("IMG_1.HEIC", "one"))
-    (target / f".cindy-pull-{'0' * 32}.part").write_text("half")
+    (target / f"cindy-pull-{'0' * 32}.part").write_text("half")
     monkeypatch.setattr(trash, "COMMAND", ("false",))
 
     result = library.run(target)
@@ -1009,3 +1025,33 @@ def test_takes_results_in_any_order(library: Library, target: Path) -> None:
     }
     assert library.log("trashed_ids") == [["A", "B"]]
     assert "Problem with IMG_4.HEIC" in result.output
+
+
+def is_hidden(path: Path) -> bool:
+    return bool(path.stat().st_flags & stat.UF_HIDDEN)
+
+
+def test_a_downloaded_file_is_not_hidden(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.hide = True
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert not is_hidden(target / "IMG_1.HEIC")
+
+
+@pytest.mark.parametrize("args", [(), ("--compare-bytes",)])
+def test_unhides_a_file_which_is_already_there(
+    library: Library, target: Path, args: tuple[str, ...]
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.run(target)
+    path = target / "IMG_1.HEIC"
+    os.chflags(path, stat.UF_HIDDEN)
+
+    result = library.run(target, *args)
+
+    assert result.exit_code == 0, result.output
+    assert "already there" in result.output
+    assert not is_hidden(path)

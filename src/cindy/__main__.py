@@ -32,6 +32,7 @@ from cindy.pull import (
     find_cutoff,
     format_size,
     is_log_name,
+    is_temporary_name,
     plan_items,
     sort_oldest_first,
 )
@@ -366,6 +367,8 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
             skipped.append(Problem(path, "a link"))
         elif not path.is_file():
             skipped.append(Problem(path, "not a file"))
+        elif is_temporary_name(path.name):
+            skipped.append(Problem(path, "an incomplete download of cindy pull"))
         elif is_log_name(path.name):
             skipped.append(Problem(path, "a log of cindy pull"))
         else:

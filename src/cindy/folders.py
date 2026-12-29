@@ -163,6 +163,13 @@ def is_companion(path: Path) -> bool:
         return file.read(len(COMPANION_MAGIC)) == COMPANION_MAGIC
 
 
+def unhide(path: Path) -> None:
+    """Clear the flag which hides the file in Finder, if it has it"""
+    flags = path.lstat().st_flags
+    if flags & stat.UF_HIDDEN:
+        os.chflags(path, flags & ~stat.UF_HIDDEN, follow_symlinks=False)
+
+
 def move_safely(source: Path, target: Path) -> None:
     """Move the file, unless there's something in its place
 
