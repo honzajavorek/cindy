@@ -77,7 +77,8 @@ def test_plan_downloads_originals_under_their_names(
 
 
 def test_plan_downloads_names_edited_versions_after_the_originals() -> None:
-    originals = (PHOTO, resource(ResourceKind.PAIRED_VIDEO, "IMG_1234.MOV"))
+    # A different stem shows which original the edited video is named after
+    originals = (PHOTO, resource(ResourceKind.PAIRED_VIDEO, "IMG_5678.MOV"))
     edited = (
         resource(ResourceKind.FULL_SIZE_PHOTO, "FullSizeRender.jpeg", index=2),
         resource(ResourceKind.FULL_SIZE_PAIRED_VIDEO, "FullSizeRender.mov", index=3),
@@ -88,9 +89,9 @@ def test_plan_downloads_names_edited_versions_after_the_originals() -> None:
     assert isinstance(downloads, tuple)
     assert [download.name for download in downloads] == [
         "IMG_1234.HEIC",
-        "IMG_1234.MOV",
+        "IMG_5678.MOV",
         "IMG_1234 (edited).jpeg",
-        "IMG_1234 (edited).mov",
+        "IMG_5678 (edited).mov",
     ]
 
 
@@ -163,6 +164,10 @@ def test_kinds_have_the_values_of_photokit() -> None:
         (
             (VIDEO, resource(ResourceKind.FULL_SIZE_PHOTO, "x.jpeg")),
             "no single original of the edited version 'x.jpeg'",
+        ),
+        (
+            (PHOTO, resource(ResourceKind.FULL_SIZE_PAIRED_VIDEO, "x.mov")),
+            "no single original of the edited version 'x.mov'",
         ),
         (
             (

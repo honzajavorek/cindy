@@ -123,15 +123,15 @@ def number_path(path: Path, taken: Iterable[str]) -> Path:
     Names in the source directory have to be among the taken ones, too. Then two files
     can't get the same name: numbers are only added, so different names stay different.
     """
-    keys = {name_key(name) for name in taken}
+    names = tuple(taken)
     candidates = (path.with_stem(f"{path.stem} ({number})") for number in count(2))
-    return next(
-        candidate
-        for candidate in candidates
-        if keys.isdisjoint(
-            {name_key(candidate.name), name_key(companion_path(candidate).name)}
-        )
-    )
+    return next(candidate for candidate in candidates if is_free(candidate, names))
+
+
+def is_free(path: Path, taken: Iterable[str]) -> bool:
+    """Tell whether neither the name nor the name of its companion is taken"""
+    keys = {name_key(name) for name in taken}
+    return keys.isdisjoint({name_key(path.name), name_key(companion_path(path).name)})
 
 
 def companion_path(path: Path) -> Path:

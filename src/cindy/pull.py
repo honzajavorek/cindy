@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
 
-from cindy.merge import companion_path, name_key, number_path
+from cindy.merge import is_free, number_path
 
 
 class ResourceKind(IntEnum):
@@ -156,8 +156,7 @@ def choose_name(name: str, taken: Iterable[str]) -> str:
     """Keep the name if it's free, otherwise add the lowest free number to it"""
     names = tuple(taken)
     path = Path(name)
-    keys = {name_key(each) for each in names}
-    if keys.isdisjoint({name_key(name), name_key(companion_path(path).name)}):
+    if is_free(path, names):
         return name
     return number_path(path, names).name
 
