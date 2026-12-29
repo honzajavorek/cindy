@@ -59,7 +59,7 @@ Tried on macOS 27.3 with a real library, only reading from it:
 
 Trying the finished command, one photo was moved to Recently Deleted, and an edited photo and a video were downloaded.
 
-Bursts, tried by hand on macOS 27.3: `deleteAssets` on only the cover shot moves the whole burst to Recently Deleted, on another shot just that one. Recover restores the burst as a unit. Passing all 40 shots of a burst, cover included, made the confirmation of macOS say "79 photos: 40 from one burst and 39 others", evidently counting the other shots twice. Not tried yet: trashing a whole burst by `cindy pull`.
+Bursts, tried by hand on macOS 27.3: `deleteAssets` on only the cover shot moves the whole burst to Recently Deleted, on another shot just that one. Recover restores the burst as a unit. Passing all 40 shots of a burst, cover included, made the confirmation of macOS say "79 photos: 40 from one burst and 39 others", evidently counting the other shots twice. So only the cover is passed, and `cindy pull` of a whole burst then worked: all 40 shots downloaded and moved to Recently Deleted.
 
 Shots which aren't the cover, hidden ones and picks get no handling of their own.
 
