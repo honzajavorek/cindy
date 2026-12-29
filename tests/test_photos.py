@@ -311,6 +311,17 @@ def test_download_fails_with_script(fake: Path) -> None:
         list(download([job()]))
 
 
+def test_download_of_many_files_by_a_script_which_exits_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # More jobs than a pipe holds, so writing them breaks it
+    command = ("sh", "-c", "echo 'gone at once' >&2; exit 1")
+    monkeypatch.setattr(photos, "COMMAND", command)
+
+    with pytest.raises(PhotosError, match="gone at once"):
+        list(download([job(index) for index in range(5000)]))
+
+
 def test_download_misses_results(fake: Path) -> None:
     (fake / "download").write_text(lines(DONE))
 

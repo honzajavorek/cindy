@@ -121,6 +121,9 @@ def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:
     kinds = {resource.kind for resource in item.resources}
     if not kinds & {ResourceKind.PHOTO, ResourceKind.VIDEO}:
         return Problem(item, "no photo or video")
+    if kinds & LEFT_OUT and not kinds & EDITED.keys():
+        # Trashing the item would lose the edit
+        return Problem(item, "adjusted, but without the edited version")
     downloads: list[Download] = []
     for resource in item.resources:
         if resource.kind in LEFT_OUT:

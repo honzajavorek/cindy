@@ -123,9 +123,33 @@ def test_plan_downloads_names_an_edited_video_after_the_original() -> None:
 )
 def test_plan_downloads_leaves_out_adjustments(kind: ResourceKind) -> None:
     # Its name and size don't matter, it isn't downloaded
-    photo = item(PHOTO, resource(kind, "", None))
+    edited = resource(ResourceKind.FULL_SIZE_PHOTO, "x.jpeg", index=2)
+    photo = item(PHOTO, resource(kind, "", None), edited)
 
-    assert plan_downloads(photo) == (Download(photo, PHOTO, PHOTO.name),)
+    downloads = plan_downloads(photo)
+
+    assert isinstance(downloads, tuple)
+    assert [download.resource for download in downloads] == [PHOTO, edited]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ResourceKind.ADJUSTMENT_DATA,
+        ResourceKind.ADJUSTMENT_DATA_ENVELOPE,
+        ResourceKind.ADJUSTMENT_BASE_PHOTO,
+        ResourceKind.ADJUSTMENT_BASE_PAIRED_VIDEO,
+        ResourceKind.ADJUSTMENT_BASE_VIDEO,
+    ],
+)
+def test_plan_downloads_problem_with_adjustments_without_edited_version(
+    kind: ResourceKind,
+) -> None:
+    photo = item(PHOTO, resource(kind))
+
+    assert plan_downloads(photo) == Problem(
+        photo, "adjusted, but without the edited version"
+    )
 
 
 def test_kinds_have_the_values_of_photokit() -> None:

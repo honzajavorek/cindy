@@ -4,6 +4,7 @@ import json
 import subprocess
 import tempfile
 from collections.abc import Generator, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -159,12 +160,15 @@ def download(jobs: Iterable[Job]) -> Generator[Result]:
     )
     stdin = cast("IO[str]", process.stdin)
     stdout = cast("IO[str]", process.stdout)
-    # The script reads all jobs before it downloads anything, so this can't block
-    stdin.write(job_input(job_list))
-    stdin.close()
     results = 0
     stopped = False
     try:
+        # The script reads all jobs before it downloads anything, so this can't block.
+        # If it ends before that, its exit status and output say why
+        with suppress(BrokenPipeError):
+            stdin.write(job_input(job_list))
+        with suppress(BrokenPipeError):
+            stdin.close()
         for line in stdout:
             if results == len(job_list):
                 raise PhotosError(f"unexpected line from Photos: {line.strip()!r}")
