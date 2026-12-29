@@ -49,8 +49,6 @@ def compare(source: Path, target: Path) -> tuple[list[Entry], list[Problem]]:
         paths = sorted(source.iterdir())
         names = {path.name for path in (*paths, *target.iterdir())}
         paths = [path for path in paths if not is_companion(path)]
-        # Ordinary files named like companions go last, or they'd block their namesakes
-        paths.sort(key=lambda path: path.name.startswith("._"))
     except OSError as e:
         return [], [Problem(source, str(e))]
     siblings = frozenset(names)
@@ -83,6 +81,8 @@ def inspect(path: Path, other: Path) -> Found:
         target,
         locked=is_locked(path),
         orphan=target is Kind.NOTHING and find_obstacle(other) is not None,
+        # Real companions aren't inspected at all
+        impostor=has_owner(path),
         same=source is target is Kind.FILE and filecmp.cmp(path, other, shallow=False),
     )
 
@@ -101,8 +101,7 @@ def find_kind(path: Path) -> Kind:
 def is_locked(path: Path) -> bool:
     """Tell if the file or directory can't be moved, e.g. it's locked in Finder"""
     info = path.lstat()
-    # Only macOS has flags
-    has_lock = bool(getattr(info, "st_flags", 0) & LOCK_FLAGS)
+    has_lock = bool(info.st_flags & LOCK_FLAGS)
     # Moving a directory elsewhere changes the link to its parent inside of it
     return has_lock or (
         stat.S_ISDIR(info.st_mode) and not os.access(path, os.W_OK | os.X_OK)
@@ -142,10 +141,17 @@ def list_leftovers(directory: Path) -> set[Path]:
     }
 
 
+def has_owner(path: Path) -> bool:
+    """Tell if the name is of a companion of another file next to it"""
+    owner_name = path.name.removeprefix("._")
+    return owner_name not in {"", path.name} and os.path.lexists(
+        path.parent / owner_name
+    )
+
+
 def is_companion(path: Path) -> bool:
     """Tell if the file only keeps metadata of another file next to it"""
-    owner_name = path.name.removeprefix("._")
-    if owner_name in {"", path.name} or not os.path.lexists(path.parent / owner_name):
+    if not has_owner(path):
         return False
     if path.is_symlink() or not path.is_file():
         return False

@@ -2,7 +2,6 @@
 
 import os
 import re
-import shutil
 import subprocess
 from collections.abc import Sequence
 from itertools import batched
@@ -21,12 +20,7 @@ VALUE = re.compile(r"[0-9a-f]{4};[0-9a-f]{8};([^;\n]*);[0-9A-Fa-f-]*\n")
 
 
 def read_apps(paths: Sequence[Path]) -> dict[Path, str]:
-    """Read names of the apps which saved the files, if macOS noted them
-
-    Returns nothing where there's no xattr.
-    """
-    if not shutil.which(COMMAND[0]):
-        return {}
+    """Read names of the apps which saved the files, if macOS noted them"""
     apps: dict[Path, str] = {}
     for batch in batched(paths, BATCH_SIZE, strict=False):
         apps |= run_xattr(batch)

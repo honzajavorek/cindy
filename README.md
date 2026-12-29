@@ -38,7 +38,7 @@ What to expect:
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
--   Directories, links, hidden files, and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
+-   Directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes and files from chat apps) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
@@ -49,6 +49,10 @@ What to expect:
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 
 Cindy never deletes or overwrites anything. If it needs to get rid of a file, it moves it to the Trash.
+
+Sorting and merging are all or nothing. If anything fails, or you press Ctrl+C or close the terminal, Cindy moves everything back.
+It only renames files, so this takes no extra space on the disk. Empty directories it has created go to the Trash.
+If Cindy can't even do that, e.g. because of a power cut, no file is lost. Run the same command again to finish.
 
 ### Merging directories
 
@@ -65,9 +69,7 @@ What to expect:
 -   Files are only moved and renamed, never copied or changed. That's why both directories must be on the same disk.
 -   Files are compared only if they have the same name and are in the same subdirectory.
 -   In the end, the first directory goes to the Trash as a whole, with the identical files and `.DS_Store` files in it. This needs macOS 15 or newer.
--   Merging is all or nothing. Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
--   If anything fails later, or you press Ctrl+C or close the terminal, Cindy moves everything back. It only renames files, so this takes no extra space on the disk.
--   If Cindy can't even do that, e.g. because of a power cut, each file is still in one of the directories. Run the same command again to finish the merge.
+-   Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
 -   The rules about `foto` and `--force` apply to both directories.
 
 To sort a directory called `merge` or `sort`, use `cindy ./merge`.

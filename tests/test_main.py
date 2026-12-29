@@ -1,10 +1,8 @@
 """Runs the whole program with real exiftool on temporary directories"""
 
 import os
-import shutil
 import struct
 import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -15,7 +13,7 @@ from click import ClickException
 from click.testing import CliRunner, Result
 from conftest import JPEG, MakePhoto, MakeVideo, set_lock
 
-from cindy import __main__, quarantine, touchid
+from cindy import __main__, quarantine, touchid, trash
 from cindy.__main__ import check_place, main
 from cindy.places import ALLOWED_DIRS
 
@@ -200,6 +198,8 @@ def test_file_named_as_directory_for_others(
 
 CHAT = "signal-2025-09-18-071526.jpg"
 
+COMPANION = b"\x00\x05\x16\x07 metadata"
+
 
 def test_sorts_chats_into_nested_directories(
     tmp_path: Path, make_photo: MakePhoto
@@ -219,9 +219,6 @@ def test_sorts_chats_into_nested_directories(
     )
 
 
-@pytest.mark.skipif(
-    sys.platform != "darwin" or not shutil.which("xattr"), reason="needs macOS"
-)
 def test_sorts_files_saved_by_chat_apps(
     tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
 ) -> None:
@@ -419,20 +416,31 @@ def test_first_move_fails(tmp_path: Path, make_photo: MakePhoto) -> None:
         tmp_path.chmod(0o755)
 
     assert result.exit_code == 1
-    assert "Moved 0 of 1 files" in result.output
+    assert "Everything was moved back\n" in result.output
     assert tree(tmp_path) == {"a.jpg"}
 
 
-def test_says_how_far_it_got_if_moving_fails(
-    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("error", [OSError("Disk unplugged"), KeyboardInterrupt()])
+@pytest.mark.parametrize("failing", ["a.jpg", "b.jpg", CHAT, "._b.jpg"])
+def test_moves_everything_back_if_moving_fails(  # noqa: PLR0913, PLR0917
+    failing: str,
+    error: BaseException,
+    tmp_path: Path,
+    make_photo: MakePhoto,
+    monkeypatch: pytest.MonkeyPatch,
+    trashed: Path,
 ) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
-    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:06:01 10:00:00")
+    (tmp_path / "._b.jpg").write_bytes(COMPANION)
+    make_photo(CHAT)
+    (tmp_path / "2024-06-01").mkdir()
+    before = set(tmp_path.rglob("*"))
     rename = Path.rename
 
     def rename_or_fail(source: Path, target: Path) -> Path:
-        if source.name == "b.jpg":
-            raise OSError("Disk unplugged")
+        if source == tmp_path / failing:
+            raise error
         return rename(source, target)
 
     monkeypatch.setattr(Path, "rename", rename_or_fail)
@@ -440,8 +448,62 @@ def test_says_how_far_it_got_if_moving_fails(
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert "Disk unplugged. Moved 1 of 2 files" in result.output
-    assert tree(tmp_path) == {"2024-05-01/a.jpg", "b.jpg"}
+    reason = str(error) or "Interrupted"
+    assert f"{reason}. Everything was moved back\n" in result.output
+    assert set(tmp_path.rglob("*")) == before
+    assert tree(trashed) == set()
+
+
+def test_keeps_new_directory_if_something_else_is_in_it(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+
+    def write_and_fail(_source: Path, target: Path) -> Path:
+        target.with_name("other.jpg").write_text("other")
+        raise OSError("Disk unplugged")
+
+    monkeypatch.setattr(Path, "rename", write_and_fail)
+
+    result = run(str(tmp_path))
+
+    assert "Everything was moved back\n" in result.output
+    assert tree(tmp_path) == {"a.jpg", "2024-05-01/other.jpg"}
+
+
+def test_says_if_new_directory_cannot_be_trashed(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    monkeypatch.setattr(trash, "COMMAND", ("sh", "-c", "echo Full >&2; exit 1"))
+
+    def fail(_source: Path, _target: Path) -> Path:
+        raise OSError("Disk unplugged")
+
+    monkeypatch.setattr(Path, "rename", fail)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "2024-05-01: an empty directory stays, Could not move" in result.output
+    assert tree(tmp_path) == {"a.jpg"}
+
+
+def test_companions_follow_their_files(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    (tmp_path / "._a.jpg").write_bytes(COMPANION)
+    (tmp_path / "._orphan.jpg").write_bytes(COMPANION)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        "2024-05-01/a.jpg",
+        "2024-05-01/._a.jpg",
+        "._orphan.jpg",
+    }
+    assert "Skipping ._a.jpg" not in result.output
+    assert "Skipping ._orphan.jpg: hidden\n" in result.output
 
 
 def test_moves_nothing_if_target_has_companion_without_a_file(
@@ -459,7 +521,6 @@ def test_moves_nothing_if_target_has_companion_without_a_file(
     assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01/._b.jpg"}
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has flags")
 def test_moves_nothing_if_a_file_is_locked_in_finder(
     tmp_path: Path, make_photo: MakePhoto
 ) -> None:
@@ -470,21 +531,6 @@ def test_moves_nothing_if_a_file_is_locked_in_finder(
         result = run(str(tmp_path))
     finally:
         set_lock(photo, "nouchg")
-
-    assert result.exit_code == 1
-    assert "Problem with b.jpg: locked\n" in result.output
-    assert tree(tmp_path) == {"a.jpg", "b.jpg"}
-
-
-def test_moves_nothing_if_a_file_is_locked(
-    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
-    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
-    # Linux doesn't have the lock, so it's made up
-    monkeypatch.setattr(__main__, "is_locked", lambda path: path.name == "b.jpg")
-
-    result = run(str(tmp_path))
 
     assert result.exit_code == 1
     assert "Problem with b.jpg: locked\n" in result.output
@@ -508,7 +554,7 @@ def test_does_not_overwrite_a_file_which_appears_while_sorting(
     result = run(str(tmp_path))
 
     assert result.exit_code == 1
-    assert "already exists. Moved 1 of 2 files" in result.output
+    assert "already exists. Everything was moved back" in result.output
     assert appeared.read_text() == "appeared"
     assert (tmp_path / "b.jpg").exists()
 

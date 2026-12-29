@@ -26,6 +26,7 @@ class Found:
 
     Locked means that the source can't be moved. Orphan means that the target has only
     a companion of the file. Same means that both are files with the same content.
+    Impostor is named like a companion of another file, but isn't one.
     """
 
     source: Kind
@@ -33,6 +34,7 @@ class Found:
     locked: bool = False
     orphan: bool = False
     same: bool = False
+    impostor: bool = False
 
 
 class State(Enum):
@@ -46,6 +48,9 @@ class State(Enum):
 
 def decide(found: Found) -> State | str:
     """Decide how to merge what was found, or explain why it can't be done"""
+    if found.impostor:
+        # On exFAT, macOS moves it with the other file, and may delete it
+        return "named like a file where macOS keeps metadata, but it's something else"
     if found.source is found.target is Kind.DIRECTORY:
         return State.NESTED
     if found.same:

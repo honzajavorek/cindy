@@ -23,8 +23,9 @@ def move_to_trash(path: Path) -> None:
     """Move the file or the whole directory to the Trash"""
     # Absolute, so that a name can't be taken for an option
     path = path.resolve()
+    # In a session of its own, so that Ctrl+C can't stop it halfway
     result = subprocess.run(  # noqa: S603
-        [*COMMAND, str(path)], capture_output=True, check=False
+        [*COMMAND, str(path)], capture_output=True, check=False, start_new_session=True
     )
     if result.returncode != 0 or os.path.lexists(path):
         reason = os.fsdecode(result.stderr).strip() or "it's still there"

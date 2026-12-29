@@ -40,6 +40,9 @@ def test_decide(found: Found, expected: State) -> None:
     ("found", "expected"),
     [
         (Found(Kind.LINK, Kind.NOTHING), "a link"),
+        (Found(Kind.FILE, Kind.NOTHING, impostor=True), "named like a file where"),
+        (Found(Kind.FILE, Kind.FILE, impostor=True, same=True), "named like a file"),
+        (Found(Kind.DIRECTORY, Kind.DIRECTORY, impostor=True), "named like a file"),
         (Found(Kind.LINK, Kind.LINK), "a link"),
         (Found(Kind.FILE, Kind.LINK), "a link"),
         (Found(Kind.FILE, Kind.DIRECTORY), "not the same kind"),

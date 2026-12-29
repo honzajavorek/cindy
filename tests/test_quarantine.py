@@ -1,7 +1,5 @@
 import os
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -90,12 +88,6 @@ def test_read_apps_does_not_run_without_files(monkeypatch: pytest.MonkeyPatch) -
     assert read_apps([]) == {}
 
 
-def test_read_apps_without_xattr(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(quarantine, "COMMAND", ("cindy-no-such-command",))
-
-    assert read_apps([Path("a.jpg")]) == {}
-
-
 def test_read_apps_ignores_xattr_on_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -109,9 +101,6 @@ def test_read_apps_ignores_xattr_on_path(
     assert read_apps([path]) == {}
 
 
-@pytest.mark.skipif(
-    sys.platform != "darwin" or not shutil.which("xattr"), reason="needs macOS"
-)
 def test_read_apps_with_real_xattr(tmp_path: Path) -> None:
     values = {"-a: b.jpg": SIGNAL, "dvě ž.jpg": TELEGRAM, "none.jpg": None}
     paths = [tmp_path / name for name in values]

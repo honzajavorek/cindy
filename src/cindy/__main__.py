@@ -1,7 +1,8 @@
 """Command line interface"""
 
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
@@ -13,16 +14,16 @@ from cindy.folders import (
     find_locked,
     find_obstacle,
     find_overlap,
+    is_companion,
     is_locked,
     list_leftovers,
-    move_safely,
 )
 from cindy.merge import plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.quarantine import read_apps
 from cindy.touchid import NotConfirmedError, confirm
-from cindy.transaction import Transaction, interruptible, uninterruptible
+from cindy.transaction import Transaction
 from cindy.trash import TrashError, check_trash, move_to_trash
 
 
@@ -59,8 +60,8 @@ def sort(images_dir: Path, *, force: bool) -> None:
 
     Screenshots, screen recordings, memes, files from chat apps, audio and other files
     go to directories of their own, and so do empty or damaged files of any kind.
-    Works in the current directory by default. If there's any other problem, e.g. a
-    file can't be read, nothing is moved.
+    Works in the current directory by default. It's all or nothing: if there's any
+    other problem, nothing is moved, or everything is moved back.
 
     Refuses to work outside of directories meant for photos, unless forced.
     """
@@ -82,16 +83,12 @@ def sort(images_dir: Path, *, force: bool) -> None:
             click.echo(f"Problem with {failure.path.name}: {failure.reason}", err=True)
         raise click.ClickException("Nothing was moved")
 
-    for count, move in enumerate(plan.moves):
-        target = move.target.relative_to(images_dir)
-        click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
-        try:
-            move.target.parent.mkdir(parents=True, exist_ok=True)
-            move_safely(move.source, move.target)
-        except OSError as e:
-            raise click.ClickException(
-                f"{e}. Moved {count} of {len(plan.moves)} files, run again for the rest"
-            ) from e
+    with all_or_nothing() as transaction:
+        for move in plan.moves:
+            target = move.target.relative_to(images_dir)
+            click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
+            transaction.make_directory(move.target.parent)
+            transaction.move(move)
 
 
 @main.command()
@@ -133,19 +130,15 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
         raise click.ClickException("Nothing was moved")
     plan = plan_merge(entries)
 
-    transaction = Transaction()
-    with interruptible():
-        try:
-            for move in plan.moves:
-                name = move.source.relative_to(source)
-                new_name = move.target.relative_to(target)
-                click.echo(f"Moving {name} to {new_name}, using {move.reason}")
-                transaction.move(move)
-            # The last step, there's no way back from it
-            trash_rest(source, plan.duplicates)
-        except BaseException as e:  # noqa: BLE001
-            with uninterruptible():
-                undo(transaction, reason=str(e) or "Interrupted")
+    with all_or_nothing() as transaction:
+        for move in plan.moves:
+            name = move.source.relative_to(source)
+            new_name = move.target.relative_to(target)
+            click.echo(f"Moving {name} to {new_name}, using {move.reason}")
+            transaction.move(move)
+        transaction.check_stopped()
+        # The last step, there's no way back from it
+        trash_rest(source, plan.duplicates)
     click.echo(f"Moved {source} to the Trash")
 
 
@@ -156,8 +149,18 @@ def trash_rest(source: Path, duplicates: Sequence[Path]) -> None:
     unexpected = list_leftovers(source) - set(duplicates)
     if unexpected:
         raise FileExistsError(f"{min(unexpected)} appeared during the merge")
-    with uninterruptible():
-        move_to_trash(source)
+    move_to_trash(source)
+
+
+@contextmanager
+def all_or_nothing() -> Iterator[Transaction]:
+    """Undo everything done in the transaction if anything fails or is interrupted"""
+    transaction = Transaction()
+    with transaction.delay_signals():
+        try:
+            yield transaction
+        except BaseException as e:  # noqa: BLE001
+            undo(transaction, reason=str(e) or "Interrupted")
 
 
 def undo(transaction: Transaction, reason: str) -> NoReturn:
@@ -198,6 +201,9 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
     files: list[Path] = []
     skipped: list[Problem] = []
     for path in sorted(directory.iterdir()):
+        if is_companion(path):
+            # Goes where its file goes
+            continue
         # E.g. .DS_Store, or .localized, which is empty and exiftool fails on it
         if path.name.startswith("."):
             skipped.append(Problem(path, "hidden"))

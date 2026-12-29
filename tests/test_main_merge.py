@@ -3,7 +3,6 @@
 import os
 import signal
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -34,15 +33,10 @@ def read(directory: Path) -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
-def trashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Replace the Trash, and make sure no test asks for a real finger"""
-    directory = tmp_path / "trash"
-    directory.mkdir()
-    command = ("sh", "-c", 'mv "$1" "$0"', str(directory))
-    monkeypatch.setattr(trash, "COMMAND", command)
+def _allowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow the test's directory, and make sure no test asks for a real finger"""
     monkeypatch.setattr(__main__, "ALLOWED_DIRS", (tmp_path,))
     monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo Not expected"))
-    return directory
 
 
 @pytest.fixture
@@ -284,7 +278,6 @@ def test_moves_nothing_if_a_whole_directory_cannot_be_moved(
     assert read(target) == {}
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has flags")
 @pytest.mark.parametrize("locked", ["b.jpg", "both", "."])
 def test_moves_nothing_if_something_is_locked_in_finder(
     locked: str, source: Path, target: Path
@@ -398,11 +391,9 @@ TO = {"both/same.jpg": "same", "both/x.jpg": "to"}
 
 @pytest.mark.parametrize("failing", range(1, 6))
 @pytest.mark.parametrize("error", [OSError("Unplugged"), KeyboardInterrupt()])
-@pytest.mark.parametrize("before", [True, False])
 def test_moves_everything_back_if_any_move_fails(  # noqa: PLR0913, PLR0917
     failing: int,
     error: BaseException,
-    before: bool,  # noqa: FBT001
     source: Path,
     target: Path,
     trashed: Path,
@@ -419,8 +410,6 @@ def test_moves_everything_back_if_any_move_fails(  # noqa: PLR0913, PLR0917
         count += 1
         if count != failing:
             return rename(path, new_path)
-        if not before:
-            rename(path, new_path)
         raise error
 
     monkeypatch.setattr(Path, "rename", rename_or_fail)
@@ -546,7 +535,6 @@ def test_both_directories_must_be_allowed(
     assert read(target) == {"x.jpg": "x"}
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
 def test_keeps_extended_attributes(source: Path, target: Path) -> None:
     write(source, {"x.jpg": "from"})
     write(target, {"x.jpg": "to"})
@@ -583,8 +571,6 @@ def test_companions_follow_their_files(
             "._same.jpg": COMPANION + "same",
             "._orphan.jpg": COMPANION + "orphan",
             "._": COMPANION,
-            "text": "text",
-            "._text": "not a companion",
         },
     )
     write(target, {"x.jpg": "to", "same.jpg": "same", "._same.jpg": "other"})
@@ -602,8 +588,6 @@ def test_companions_follow_their_files(
         "._same.jpg": "other",
         "._orphan.jpg": COMPANION + "orphan",
         "._": COMPANION,
-        "text": "text",
-        "._text": "not a companion",
     }
     assert read(trashed) == {
         "from/same.jpg": "same",
@@ -611,15 +595,57 @@ def test_companions_follow_their_files(
     }
 
 
-def test_link_or_directory_is_not_a_companion(source: Path, target: Path) -> None:
-    write(source, {"x": COMPANION, "._x/y": "y", "z": "z"})
+def test_impostors_of_companions_are_a_problem(source: Path, target: Path) -> None:
+    write(source, {"x": COMPANION, "._x/y": "y", "z": "z", "t": "t", "._t": "text"})
     (source / "._z").symlink_to("x")
 
     result = run(source, target)
 
     assert result.exit_code == 1
-    assert "._z: a link" in result.output
-    assert result.output.count("Problem with") == 1
+    assert result.output.count("Problem with") == 3
+    for name in "._x", "._z", "._t":
+        assert f"{name}: named like a file where macOS keeps metadata" in result.output
+    assert read(target) == {}
+
+
+@pytest.mark.parametrize("name", ["a.jpg", "._a.jpg"])
+def test_undo_does_not_overwrite_what_appears_during_the_merge(
+    name: str, source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"a.jpg": "a", "b.jpg": "b"})
+    rename = Path.rename
+
+    def rename_or_fail(path: Path, new_path: Path) -> Path:
+        if path.name == "b.jpg":
+            write(source, {name: "appeared"})
+            raise OSError("Unplugged")
+        return rename(path, new_path)
+
+    monkeypatch.setattr(Path, "rename", rename_or_fail)
+
+    result = run(source, target)
+
+    assert result.exit_code == 1
+    assert f"but {source / name} already exists\n" in result.output
+    assert "Some files couldn't be moved back" in result.output
+    assert read(source) == {name: "appeared", "b.jpg": "b"}
+    assert read(target) == {"a.jpg": "a"}
+
+
+def test_stopping_while_trashing_is_too_late(
+    source: Path, target: Path, trashed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"new.jpg": "new", "same.jpg": "same"})
+    write(target, {"same.jpg": "same"})
+    script = 'mv "$1" "$0" && kill -INT $PPID'
+    monkeypatch.setattr(trash, "COMMAND", ("sh", "-c", script, str(trashed)))
+
+    result = run(source, target)
+
+    assert result.exit_code == 0
+    assert "to the Trash\n" in result.output
+    assert read(target) == {"new.jpg": "new", "same.jpg": "same"}
+    assert read(trashed) == {"from/same.jpg": "same"}
 
 
 def test_companion_moved_by_the_system(

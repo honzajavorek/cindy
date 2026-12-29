@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from cindy import trash
+
 # The smallest JPEG exiftool can write tags to
 JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////"
@@ -34,6 +36,17 @@ def set_lock(path: Path, flag: str) -> None:
 
 def atom(kind: bytes, content: bytes) -> bytes:
     return struct.pack(">I4s", 8 + len(content), kind) + content
+
+
+@pytest.fixture(autouse=True)
+def trashed(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Replace the Trash for all tests, so that none can use the real one"""
+    directory = tmp_path_factory.mktemp("trash")
+    command = ("sh", "-c", 'mv "$1" "$0"', str(directory))
+    monkeypatch.setattr(trash, "COMMAND", command)
+    return directory
 
 
 @pytest.fixture
