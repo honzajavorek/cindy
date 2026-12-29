@@ -88,6 +88,8 @@ What to expect:
 -   Listing a large library takes minutes, and Cindy does it twice, the second time before trashing.
 -   Files have the bytes and names Apple Photos has, nothing is converted. Both their dates are set to when the photo was taken.
 -   Edited photos and videos are downloaded in both versions, e.g. `IMG_1234.HEIC` and `IMG_1234 (edited).HEIC`. Live Photos come with their videos. Data which only Apple Photos can use, i.e. the recipe of an edit, is left out.
+-   A burst is pulled whole: if any of its shots was taken in the last days, all of them are. Their files have ` (burst)` added to their names, e.g. `IMG_1234 (burst).HEIC` or `IMG_1234 (burst) (edited).HEIC`.
+-   A burst is also trashed whole, or not at all: only if every shot of it is downloaded. This is because Apple Photos moves the whole burst to Recently Deleted when its cover shot is trashed. With a burst, let iCloud finish syncing on the phone before you pull, otherwise a shot which hasn't arrived yet may be trashed with the others. Cindy doesn't check or wait for that.
 -   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If the identical file is already there, Cindy uses it and moves the new download to the Trash, so running it again adds no copies.
 -   Hidden photos, shared albums, audio and items you can't delete stay where they are.
 -   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size. Problems are listed in the end.

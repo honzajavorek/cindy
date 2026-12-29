@@ -103,6 +103,7 @@ class Library:
         *files: tuple[str, str],
         days_old: float = 1,
         kinds: tuple[int, ...] = (1, 9),
+        burst: str | None = None,
     ) -> None:
         resources = []
         for index, (name, content) in enumerate(files):
@@ -117,7 +118,13 @@ class Library:
             )
         taken = (NOW - timedelta(days=days_old)).isoformat()
         self.items.append(
-            {"id": item_id, "taken": taken, "changed": taken, "resources": resources}
+            {
+                "id": item_id,
+                "taken": taken,
+                "changed": taken,
+                "burst": burst,
+                "resources": resources,
+            }
         )
 
     def run(self, *args: str | Path) -> Result:
@@ -548,3 +555,49 @@ def test_a_file_changed_before_trashing(
     assert "IMG_1.MOV is missing or has a wrong size" in result.output
     assert library.log("trashed_ids") == []
     assert "to Recently Deleted" not in result.output
+
+
+def add_burst(library: Library) -> None:
+    library.add("A", ("IMG_1.JPG", "one"), days_old=31, burst="X")
+    library.add("B", ("IMG_2.JPG", "two"), days_old=29, burst="X")
+    library.add("C", ("IMG_3.JPG", "three"), days_old=2)
+
+
+def test_pulls_and_trashes_a_whole_burst(library: Library, target: Path) -> None:
+    add_burst(library)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {
+        "IMG_1 (burst).JPG": "one",
+        "IMG_2 (burst).JPG": "two",
+        "IMG_3.JPG": "three",
+    }
+    assert library.log("trashed_ids") == [["A", "B", "C"]]
+
+
+@pytest.mark.parametrize("trouble", ["failed", "new shot", "changed", "file gone"])
+def test_keeps_a_whole_burst(library: Library, target: Path, trouble: str) -> None:
+    add_burst(library)
+    if trouble == "failed":
+        library.actions["B/0"] = "failed"
+    elif trouble == "new shot":
+        earlier = list(library.items)
+        library.add("D", ("IMG_4.JPG", "four"), burst="X")
+        library.items, library.items_later = earlier, library.items
+    elif trouble == "changed":
+        library.items_later = [
+            library.items[0],
+            library.items[1] | {"changed": NOW.isoformat()},
+            library.items[2],
+        ]
+    else:
+        library.delete = [str(target / "IMG_2 (burst).JPG")]
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert library.log("trashed_ids") == [["C"]]
+    assert result.output.count("Problem with the burst of IMG_") == 1
+    assert "kept whole in Apple Photos" in result.output

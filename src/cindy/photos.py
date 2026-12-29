@@ -250,7 +250,7 @@ def _date(value: object) -> datetime:
 
 
 def _item(value: object) -> Item:
-    fields = _fields(value, frozenset({"id", "taken", "changed", "resources"}))
+    fields = _fields(value, frozenset({"id", "taken", "changed", "burst", "resources"}))
     resources = fields["resources"]
     if not isinstance(resources, list):
         raise PhotosError(f"expected a list of files from Photos, got {resources!r}")
@@ -259,7 +259,16 @@ def _item(value: object) -> Item:
         _date(fields["taken"]),
         _date(fields["changed"]),
         tuple(_resource(resource) for resource in resources),
+        _burst(fields["burst"]),
     )
+
+
+def _burst(value: object) -> str | None:
+    if value is None:
+        return None
+    if not value:
+        raise PhotosError("an empty burst ID from Photos")
+    return _str(value)
 
 
 def _resource(value: object) -> Resource:

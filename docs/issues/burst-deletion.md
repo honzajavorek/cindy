@@ -1,9 +1,7 @@
-# Trashing a photo of a burst may trash the others
+# Trashing a whole burst by `cindy pull` is untried
 
-**Severity:** high
+**Severity:** medium
 
-`cindy pull` treats photos of a burst as separate items, each pulled and trashed on its own. It isn't documented, and we haven't tried, whether `deleteAssets` in `trash()` of `src/cindy/photos.swift` on one of them trashes the other photos of the burst, too. If it does, a photo which failed to download might get trashed with the rest. It would stay in Recently Deleted for about 30 days.
+Tried by hand on macOS 27.3: `deleteAssets` on only the cover shot of a burst moves the whole burst to Recently Deleted, on another shot just that one, and Recover restores the burst as a unit. So `cindy pull` trashes a burst only if all its shots are downloaded.
 
-## Proposed fix
-
-Try it with a throwaway burst: trash one of its photos and see what's in Recently Deleted. If the others go too, treat the whole burst as one item, so that it's trashed only if all of them are downloaded.
+Still to be tried: `cindy pull` of a whole burst, i.e. that all its shots end up in the directory and in Recently Deleted. Delete this file then.

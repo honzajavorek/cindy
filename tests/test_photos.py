@@ -45,6 +45,7 @@ def item_dict(**changes: object) -> dict[str, object]:
         "id": "A1",
         "taken": "2031-05-20T10:00:00.000Z",
         "changed": "2031-05-21T11:00:00.000Z",
+        "burst": None,
         "resources": [{"index": 0, "kind": 1, "name": "IMG_1234.HEIC", "size": 1000}],
     }
     return base | changes
@@ -100,11 +101,26 @@ def test_parse_list() -> None:
                     Resource(0, 1, "IMG_1234.HEIC", 1000),
                     Resource(1, 99, "x.bin", None),
                 ),
+                None,
             ),
         ),
         audio=2,
         undeletable=3,
     )
+
+
+def test_parse_list_of_a_shot_of_a_burst() -> None:
+    output = lines(item_dict(burst="X"), LEFT_OUT)
+
+    assert parse_list(output).items[0].burst == "X"
+
+
+def test_parse_list_rejects_an_item_without_burst() -> None:
+    old = item_dict()
+    del old["burst"]
+
+    with pytest.raises(PhotosError):
+        parse_list(lines(old, LEFT_OUT))
 
 
 def test_parse_list_of_empty_library() -> None:
@@ -132,6 +148,8 @@ def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
         lines(item_dict(taken="yesterday"), LEFT_OUT),
         lines(item_dict(changed="2031-05-21T11:00:00.000"), LEFT_OUT),
         lines(item_dict(resources="none"), LEFT_OUT),
+        lines(item_dict(burst=1), LEFT_OUT),
+        lines(item_dict(burst=""), LEFT_OUT),
         lines(item_dict(resources=[7]), LEFT_OUT),
         resource_list(index=True),
         resource_list(size="1"),

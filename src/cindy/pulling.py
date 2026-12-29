@@ -22,6 +22,7 @@ from cindy.pull import (
     find_trashable,
     find_versions,
     is_temporary_name,
+    keep_bursts_whole,
     temporary_name,
 )
 from cindy.trash import TrashError, move_to_trash
@@ -136,7 +137,14 @@ def trash_pulled(done: Sequence[Pulled], problems: list[str]) -> None:
     click.echo("Reading Apple Photos again before trashing")
     try:
         library = photos.read_library()
-        ready = find_ready(done, library.items, problems)
+        ready, kept = keep_bursts_whole(
+            find_ready(done, library.items, problems), library.items
+        )
+        problems.extend(
+            f"Problem with the burst of {describe(shot)}: kept whole in Apple Photos, "
+            "not all of its shots are safely downloaded"
+            for shot in kept
+        )
         if not ready:
             return
         click.echo(

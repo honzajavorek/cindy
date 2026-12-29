@@ -1,7 +1,7 @@
 // Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
 // and exits with an error if anything unexpected happens.
 //
-//   list      {"id", "taken", "changed", "resources":
+//   list      {"id", "taken", "changed", "burst" (its ID, or null), "resources":
 //             [{"index", "kind", "name", "size" (or null)}]} of each item, and
 //             last {"audio", "undeletable"}: counts of the items left out
 //   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
@@ -151,6 +151,7 @@ func list() {
             "id": asset.localIdentifier,
             "taken": format.format(taken),
             "changed": format.format(changed),
+            "burst": asset.burstIdentifier as Any? ?? NSNull(),
             "resources": resources,
         ])
     }

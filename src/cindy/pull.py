@@ -1,7 +1,7 @@
 """Decides what to pull from Apple Photos, without touching anything"""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
@@ -78,12 +78,17 @@ class Resource:
 
 @dataclass(frozen=True, slots=True)
 class Item:
-    """A photo or a video in Apple Photos"""
+    """A photo or a video in Apple Photos
+
+    Shots of one burst have the same burst ID. Apple Photos handles them as a unit:
+    trashing the cover shot trashes all of them.
+    """
 
     id: str
     taken: datetime
     changed: datetime
     resources: tuple[Resource, ...]
+    burst: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,10 +112,16 @@ class Problem:
 def choose_items(
     items: Iterable[Item], now: datetime, days: int
 ) -> tuple[tuple[Item, ...], int]:
-    """Choose items taken in the last days, oldest first, and count the older ones"""
+    """Choose items taken in the last days, oldest first, and count the older ones
+
+    A burst with any shot taken in the last days is chosen whole.
+    """
     since = now - timedelta(days=days)
     every = sorted(items, key=lambda item: item.taken)
-    chosen = tuple(item for item in every if item.taken >= since)
+    bursts = {item.burst for item in every if item.taken >= since} - {None}
+    chosen = tuple(
+        item for item in every if item.taken >= since or item.burst in bursts
+    )
     return chosen, len(every) - len(chosen)
 
 
@@ -162,7 +173,7 @@ def plan_file(item: Item, resource: Resource) -> Download | Problem:
     if not name or name.startswith(".") or "/" in name:
         return Problem(item, f"unusable name {name!r}")
     if resource.kind in ORIGINALS:
-        return Download(item, resource, name, size)
+        return Download(item, resource, mark_burst(item, name), size)
     edited = name_edited(item, ResourceKind(resource.kind), name)
     if isinstance(edited, Problem):
         return edited
@@ -177,7 +188,15 @@ def name_edited(item: Item, kind: ResourceKind, name: str) -> str | Problem:
     extension = Path(name).suffix
     if not extension:
         return Problem(item, f"no extension of the edited version {name!r}")
-    return f"{Path(originals[0]).stem} (edited){extension}"
+    return f"{Path(mark_burst(item, originals[0])).stem} (edited){extension}"
+
+
+def mark_burst(item: Item, name: str) -> str:
+    """Show in the name of a file that it's a shot of a burst"""
+    if item.burst is None:
+        return name
+    path = Path(name)
+    return f"{path.stem} (burst){path.suffix}"
 
 
 def choose_name(name: str, taken: Iterable[str]) -> str:
@@ -198,7 +217,23 @@ def find_trashable(done: Iterable[Item], current: Iterable[Item]) -> tuple[Item,
         if item.id in now
         and now[item.id].changed == item.changed
         and now[item.id].resources == item.resources
+        and now[item.id].burst == item.burst
     )
+
+
+def keep_bursts_whole(
+    ready: Sequence[Item], current: Iterable[Item]
+) -> tuple[tuple[Item, ...], tuple[Item, ...]]:
+    """Choose items safe to trash without trashing other shots of a burst
+
+    A burst is safe only if all its shots which are in Apple Photos now are ready.
+    Also returns the first ready shot of each burst which isn't.
+    """
+    ids = {item.id for item in ready}
+    broken = {item.burst for item in current if item.id not in ids} - {None}
+    trashable = tuple(item for item in ready if item.burst not in broken)
+    kept = {item.burst: item for item in reversed(ready) if item.burst in broken}
+    return trashable, tuple(reversed(kept.values()))
 
 
 def temporary_name(token: str) -> str:

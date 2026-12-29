@@ -17,6 +17,7 @@ $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
 2. **Download:** oldest first, straight to the directory, which must exist.
    - Files have the bytes Apple Photos has, nothing is converted.
    - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
+   - A burst is a unit: if any of its shots is that recent, all of them are chosen. Their files are named after each shot's own name plus ` (burst)`, e.g. `IMG_1234 (burst).JPG`, or `IMG_1234 (burst) (edited).HEIC`.
    - If the photo was edited, both versions are downloaded, the other one as `IMG_1234 (edited).HEIC`. If it's a Live Photo, so is its video.
    - Dates created and modified are set to when the photo was taken.
 3. **Trash:** once downloading ends, Cindy says how many items it's about to trash. Then macOS shows its own confirmation, which is the only one: a Touch ID prompt before it would add nothing. The items go to Recently Deleted on all devices, where Apple keeps them for about 30 days.
@@ -33,6 +34,8 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - An item is done only when all its files are. Otherwise it stays in Apple Photos, Cindy lists it as a problem, and goes on with the next one. In the end, Cindy exits with an error.
 - An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
 - Before trashing, Cindy checks again that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
+- A burst is trashed only if every shot of it in this second listing passes. Otherwise the whole burst stays, with one problem line about it.
+- A shot which iCloud hasn't brought to the Mac yet can't be seen, so the README tells the user to let syncing finish first when there's a burst. Cindy doesn't wait for it.
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
 
@@ -53,7 +56,11 @@ Tried on macOS 27.3 with a real library, only reading from it:
 - Access to Photos belongs to the app where the terminal runs, e.g. Ghostty or Herdr Core. It's off until the user allows it in System Settings → Privacy & Security → Photos. Cindy has to say so if it's refused.
 - Previews (`PHImageManager`) come back empty in a command line program, so Cindy doesn't use them.
 
-Trying the finished command, one photo was moved to Recently Deleted, and an edited photo and a video were downloaded. Not tried yet: bursts.
+Trying the finished command, one photo was moved to Recently Deleted, and an edited photo and a video were downloaded.
+
+Bursts, tried by hand on macOS 27.3: `deleteAssets` on only the cover shot moves the whole burst to Recently Deleted, on another shot just that one. Recover restores the burst as a unit. Not tried yet: trashing a whole burst by `cindy pull`.
+
+Shots which aren't the cover, hidden ones and picks get no handling of their own.
 
 ## Not now
 

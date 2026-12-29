@@ -19,6 +19,7 @@ from cindy.pull import (
     find_versions,
     format_size,
     is_temporary_name,
+    keep_bursts_whole,
     plan_downloads,
     plan_items,
     temporary_name,
@@ -30,9 +31,14 @@ PHOTO = Resource(0, ResourceKind.PHOTO, "IMG_1234.HEIC", 1000)
 VIDEO = Resource(0, ResourceKind.VIDEO, "IMG_2345.MOV", 2000)
 
 
-def item(*resources: Resource, item_id: str = "A1", days_old: float = 1) -> Item:
+def item(
+    *resources: Resource,
+    item_id: str = "A1",
+    days_old: float = 1,
+    burst: str | None = None,
+) -> Item:
     taken = NOW - timedelta(days=days_old)
-    return Item(item_id, taken, taken, resources or (PHOTO,))
+    return Item(item_id, taken, taken, resources or (PHOTO,), burst)
 
 
 def resource(
@@ -62,6 +68,15 @@ def test_choose_items_takes_the_item_exactly_that_old() -> None:
 
 def test_choose_items_of_nothing() -> None:
     assert choose_items([], NOW, 30) == ((), 0)
+
+
+def test_choose_items_takes_the_whole_burst_of_a_recent_shot() -> None:
+    old = item(item_id="old", days_old=31, burst="X")
+    new = item(item_id="new", days_old=29, burst="X")
+    ancient = item(item_id="ancient", days_old=900, burst="Y")
+    single = item(item_id="single", days_old=40)
+
+    assert choose_items([new, single, old, ancient], NOW, 30) == ((old, new), 2)
 
 
 @pytest.mark.parametrize(
@@ -110,6 +125,18 @@ def test_plan_downloads_names_an_edited_video_after_the_original() -> None:
 
     assert isinstance(downloads, tuple)
     assert downloads[1].name == "IMG_2345 (edited).mov"
+
+
+def test_plan_downloads_marks_files_of_a_burst() -> None:
+    edited = resource(ResourceKind.FULL_SIZE_PHOTO, "FullSizeRender.heic")
+
+    downloads = plan_downloads(item(PHOTO, edited, burst="X"))
+
+    assert isinstance(downloads, tuple)
+    assert [download.name for download in downloads] == [
+        "IMG_1234 (burst).HEIC",
+        "IMG_1234 (burst) (edited).heic",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -261,6 +288,7 @@ def test_find_trashable_returns_unchanged_items() -> None:
         {"resources": (PHOTO, resource(ResourceKind.FULL_SIZE_PHOTO))},
         {"resources": (replace(PHOTO, size=1001),)},
         {"resources": (replace(PHOTO, name="IMG_9999.HEIC"),)},
+        {"burst": "X"},
     ],
 )
 def test_find_trashable_leaves_out_changed_and_missing_items(
@@ -270,6 +298,28 @@ def test_find_trashable_leaves_out_changed_and_missing_items(
     current = replace(done, **changes)  # type: ignore[arg-type]
 
     assert find_trashable([done], [current]) == ()
+
+
+def test_keep_bursts_whole_lets_through_singles_and_complete_bursts() -> None:
+    single = item(item_id="single")
+    first = item(item_id="first", burst="X")
+    second = item(item_id="second", burst="X")
+    another = item(item_id="another")
+
+    assert keep_bursts_whole(
+        [single, first, second], [another, single, first, second]
+    ) == ((single, first, second), ())
+
+
+def test_keep_bursts_whole_keeps_a_burst_with_a_shot_which_is_not_ready() -> None:
+    first = item(item_id="first", burst="X")
+    second = item(item_id="second", burst="X")
+    missing = item(item_id="missing", burst="X")
+    complete = item(item_id="complete", burst="Y")
+
+    assert keep_bursts_whole(
+        [first, complete, second], [first, second, missing, complete]
+    ) == ((complete,), (first,))
 
 
 def test_temporary_name_is_recognized() -> None:
