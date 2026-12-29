@@ -19,7 +19,7 @@ $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
    - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
    - If the photo was edited, both versions are downloaded, the other one as `IMG_1234 (edited).HEIC`. If it's a Live Photo, so is its video.
    - Dates created and modified are set to when the photo was taken.
-3. **Trash:** once downloading ends, Cindy asks for Touch ID, saying how many items it's about to trash. Then macOS shows its own confirmation. The items go to Recently Deleted on all devices, where Apple keeps them for about 30 days.
+3. **Trash:** once downloading ends, Cindy says how many items it's about to trash. Then macOS shows its own confirmation, which is the only one: a Touch ID prompt before it would add nothing. The items go to Recently Deleted on all devices, where Apple keeps them for about 30 days.
 
 `--dry-run` stops after the first step, and shows the number of items, their total size and the range of dates.
 
@@ -34,7 +34,7 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
 - Before trashing, Cindy checks again that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
-- If the user declines Touch ID or the confirmation of macOS, everything stays in both places.
+- If the user declines the confirmation of macOS, everything stays in both places.
 
 ## Disk space
 
@@ -74,6 +74,6 @@ Not tried yet: moving items to Recently Deleted from a command line program, lar
 - `photos.swift` talks to Apple Photos and does nothing else: it lists items as JSON, downloads files to paths it's given while watching free space, and trashes items by their IDs.
 - `photos.py` runs the script and strictly parses what it prints.
 - `pull.py` is pure: chooses items by date, decides which files to download and how to name them, and which items are safe to trash.
-- `__main__.py` adds the command. `touchid.py`, `trash.py` and `number_path()` are reused.
+- `__main__.py` adds the command. `trash.py` and `number_path()` are reused.
 - Tests replace the script with a fake one, so they never touch the real library. The real script is only type-checked, as `touchid.swift` is. Downloading and trashing are tried by hand.
 - `AGENTS.md` gets the exception from all or nothing, `README.md` the new command.

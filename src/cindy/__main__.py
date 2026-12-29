@@ -174,7 +174,7 @@ def pull(directory: Path, *, days: int, dry_run: bool) -> None:
 
     Files keep their original bytes and names, nothing is overwritten. Items whose
     files are all downloaded are moved to Recently Deleted, after you confirm it
-    with Touch ID and then in the dialog of macOS. Ctrl+C trashes nothing.
+    in the dialog of macOS. Ctrl+C trashes nothing.
     """
     directory = directory.resolve()
     if not dry_run:

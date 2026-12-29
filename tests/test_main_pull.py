@@ -3,13 +3,15 @@
 import json
 import os
 import sys
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner, Result
 
-from cindy import photos, touchid, trash
+from cindy import photos, trash
 from cindy.__main__ import main
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -131,12 +133,6 @@ class Library:
         return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-@pytest.fixture(autouse=True)
-def _no_finger(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make sure no test asks for a real finger"""
-    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", "echo Not expected"))
-
-
 @pytest.fixture
 def library(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -146,17 +142,6 @@ def library(
     command = (sys.executable, str(root / "fake.py"), str(root))
     monkeypatch.setattr(photos, "COMMAND", command)
     return Library(root)
-
-
-@pytest.fixture
-def prompts(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    """Confirm with Touch ID, and save what was asked for"""
-    path = tmp_path_factory.mktemp("touchid") / "prompts"
-    script = 'echo "$1" >> "$0"; echo confirmed'
-    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", script, str(path)))
-    return path
 
 
 @pytest.fixture
@@ -170,12 +155,7 @@ def read(directory: Path) -> dict[str, str]:
     return {path.name: path.read_text() for path in directory.iterdir()}
 
 
-def decline(monkeypatch: pytest.MonkeyPatch) -> None:
-    command = ("sh", "-c", "echo 'Canceled by user' >&2; exit 1")
-    monkeypatch.setattr(touchid, "COMMAND", command)
-
-
-def test_pulls_and_trashes(library: Library, target: Path, prompts: Path) -> None:
+def test_pulls_and_trashes(library: Library, target: Path) -> None:
     library.add("B", ("IMG_2.HEIC", "two"), ("IMG_2.MOV", "live"), days_old=2)
     library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
 
@@ -188,11 +168,10 @@ def test_pulls_and_trashes(library: Library, target: Path, prompts: Path) -> Non
         "IMG_2.MOV": "live",
     }
     assert library.log("trashed_ids") == [["A", "B"]]
-    assert prompts.read_text() == ("move 2 items to Recently Deleted in Apple Photos\n")
+    assert "Moving 2 items to Recently Deleted" in result.output
     assert "Moved 2 items to Recently Deleted" in result.output
 
 
-@pytest.mark.usefixtures("prompts")
 def test_sets_dates_to_when_taken(library: Library, target: Path) -> None:
     # In the future, as with a wrong clock of a camera, because an earlier date of
     # modification moves the one of creation back on APFS, without it being set
@@ -206,7 +185,6 @@ def test_sets_dates_to_when_taken(library: Library, target: Path) -> None:
     assert (info.st_birthtime, info.st_mtime) == (taken, taken)
 
 
-@pytest.mark.usefixtures("prompts")
 def test_reports_older_and_left_out_ones(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=40)
     library.add("B", ("IMG_2.HEIC", "two"), days_old=50)
@@ -232,7 +210,6 @@ def test_says_nothing_about_an_empty_library(library: Library, target: Path) -> 
     assert "Leaving" not in result.output
 
 
-@pytest.mark.usefixtures("prompts")
 def test_since_days_ago(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=40)
 
@@ -296,7 +273,6 @@ def test_dry_run_of_nothing_with_a_problem(library: Library, target: Path) -> No
     assert "Problem with A from " in result.output
 
 
-@pytest.mark.usefixtures("prompts")
 def test_an_item_with_a_problem_stays(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), ("x.bin", "?"), kinds=(1, 19))
     library.add("B", ("IMG_2.HEIC", "two"))
@@ -317,7 +293,6 @@ def test_an_item_with_a_problem_stays(library: Library, target: Path) -> None:
         ("vanish", "No such file"),
     ],
 )
-@pytest.mark.usefixtures("prompts")
 def test_goes_on_after_a_failed_file(
     library: Library, target: Path, trashed: Path, action: str, reason: str
 ) -> None:
@@ -337,7 +312,7 @@ def test_goes_on_after_a_failed_file(
 
 
 def test_stops_after_no_space_and_offers_to_trash(
-    library: Library, target: Path, trashed: Path, prompts: Path
+    library: Library, target: Path, trashed: Path
 ) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
     library.add("B", ("IMG_2.HEIC", "two"), ("IMG_2.MOV", "live"), days_old=2)
@@ -351,7 +326,7 @@ def test_stops_after_no_space_and_offers_to_trash(
     assert read(target) == {"IMG_1.HEIC": "one", "IMG_2.HEIC": "two"}
     assert read(trashed).popitem()[1] == "l"
     assert library.log("trashed_ids") == [["A"]]
-    assert "move 1 item to" in prompts.read_text()
+    assert "Moving 1 item to Recently Deleted" in result.output
 
 
 def test_interrupted(library: Library, target: Path, trashed: Path) -> None:
@@ -413,7 +388,6 @@ def test_stops_if_leftovers_cannot_be_trashed(
     assert library.log("jobs") == []
 
 
-@pytest.mark.usefixtures("prompts")
 def test_reports_an_incomplete_file_which_cannot_be_trashed(
     library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -449,7 +423,6 @@ def test_cannot_read_the_library(target: Path, monkeypatch: pytest.MonkeyPatch) 
     assert "System Settings" in result.output
 
 
-@pytest.mark.usefixtures("prompts")
 def test_repeated_runs_add_no_copies(
     library: Library, target: Path, trashed: Path
 ) -> None:
@@ -475,7 +448,6 @@ def test_repeated_runs_add_no_copies(
     assert "Already there: IMG_1 (5).HEIC" in result.output
 
 
-@pytest.mark.usefixtures("prompts")
 def test_two_photos_of_the_same_name(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
     library.add("B", ("IMG_1.HEIC", "two"), days_old=2)
@@ -487,7 +459,6 @@ def test_two_photos_of_the_same_name(library: Library, target: Path) -> None:
     assert library.log("trashed_ids") == [["A", "B"]]
 
 
-@pytest.mark.usefixtures("prompts")
 def test_does_not_use_a_link_as_the_file(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"))
     elsewhere = target.parent / "elsewhere"
@@ -501,33 +472,29 @@ def test_does_not_use_a_link_as_the_file(library: Library, target: Path) -> None
     assert (target / "IMG_1 (2).HEIC").read_text() == "one"
 
 
-def test_declined_touch_id(
+def test_declined_in_macos(
     library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     library.add("A", ("IMG_1.HEIC", "one"))
-    decline(monkeypatch)
-
-    result = library.run(target)
-
-    assert result.exit_code == 1
-    assert "not confirmed with Touch ID: Canceled by user" in result.output
-    assert read(target) == {"IMG_1.HEIC": "one"}
-    assert library.log("trashed_ids") == []
-
-
-@pytest.mark.usefixtures("prompts")
-def test_declined_in_macos(library: Library, target: Path) -> None:
-    library.add("A", ("IMG_1.HEIC", "one"))
     library.trash = "declined"
+    trash_items = photos.trash
+
+    def show_dialog(ids: Iterable[str]) -> bool:
+        click.echo("<dialog of macOS>")
+        return trash_items(ids)
+
+    monkeypatch.setattr(photos, "trash", show_dialog)
 
     result = library.run(target)
 
     assert result.exit_code == 1
+    before, _ = result.output.split("<dialog of macOS>")
+    assert "Moving 1 item to Recently Deleted" in before
     assert "Nothing was trashed, you declined it in macOS" in result.output
     assert "Moved" not in result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
 
 
-@pytest.mark.usefixtures("prompts")
 def test_trashing_fails(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"))
     library.trash = "crash"
@@ -549,9 +516,7 @@ def test_cannot_read_the_library_again(library: Library, target: Path) -> None:
     assert library.log("trashed_ids") == []
 
 
-def test_an_item_changed_meanwhile(
-    library: Library, target: Path, prompts: Path
-) -> None:
+def test_an_item_changed_meanwhile(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
     library.add("B", ("IMG_2.HEIC", "two"))
     library.items_later = [
@@ -564,12 +529,12 @@ def test_an_item_changed_meanwhile(
     assert result.exit_code == 1
     assert "changed or gone in Apple Photos" in result.output
     assert library.log("trashed_ids") == [["B"]]
-    assert "move 1 item to" in prompts.read_text()
+    assert "Moving 1 item to Recently Deleted" in result.output
 
 
 @pytest.mark.parametrize("change", ["delete", "overwrite"])
 def test_a_file_changed_before_trashing(
-    library: Library, target: Path, prompts: Path, change: str
+    library: Library, target: Path, change: str
 ) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), ("IMG_1.MOV", "live"))
     if change == "delete":
@@ -582,4 +547,4 @@ def test_a_file_changed_before_trashing(
     assert result.exit_code == 1
     assert "IMG_1.MOV is missing or has a wrong size" in result.output
     assert library.log("trashed_ids") == []
-    assert not prompts.exists()
+    assert "to Recently Deleted" not in result.output

@@ -91,7 +91,7 @@ What to expect:
 -   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If the identical file is already there, Cindy uses it and moves the new download to the Trash, so running it again adds no copies.
 -   Hidden photos, shared albums, audio and items you can't delete stay where they are.
 -   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size. Problems are listed in the end.
--   Before trashing, Cindy asks for Touch ID, then macOS asks for confirmation. Declining either one leaves everything in both places.
+-   Before trashing, Cindy says how many items it's about to move, then macOS asks for confirmation. Declining it leaves everything in both places.
 -   Ctrl+C trashes nothing. Complete files stay, incomplete ones go to the Trash. If Cindy crashes or you close the terminal, the next run cleans them up.
 -   The rule about `foto` doesn't apply and there's no `--force`, because pulling only adds files.
 

@@ -24,7 +24,6 @@ from cindy.pull import (
     is_temporary_name,
     temporary_name,
 )
-from cindy.touchid import NotConfirmedError, confirm
 from cindy.trash import TrashError, move_to_trash
 
 
@@ -140,15 +139,16 @@ def trash_pulled(done: Sequence[Pulled], problems: list[str]) -> None:
         ready = find_ready(done, library.items, problems)
         if not ready:
             return
-        confirm(f"move {count_items(len(ready))} to Recently Deleted in Apple Photos")
+        click.echo(
+            f"Moving {count_items(len(ready))} to Recently Deleted in Apple Photos, "
+            "macOS asks you to confirm it"
+        )
         if photos.trash(item.id for item in ready):
             click.echo(f"Moved {count_items(len(ready))} to Recently Deleted")
         else:
             problems.append("Nothing was trashed, you declined it in macOS")
     except photos.PhotosError as e:
         problems.append(f"Nothing was trashed: {e}")
-    except NotConfirmedError as e:
-        problems.append(f"Nothing was trashed, not confirmed with Touch ID: {e}")
 
 
 def find_ready(
