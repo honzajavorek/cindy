@@ -48,6 +48,28 @@ What to expect:
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 
+Cindy never deletes or overwrites anything. If it needs to get rid of a file, it moves it to the Trash.
+
+### Merging directories
+
+```bash
+$ cindy merge ~/Pictures/foto/from-phone ~/Pictures/foto/albums
+```
+
+Moves everything from the first directory to the second one, including subdirectories and hidden files.
+What to expect:
+
+-   Subdirectories which are only in the first directory move as they are. Those in both are merged the same way.
+-   If the second directory has a file of the same name and the content is identical byte for byte, it stays, and the one from the first directory goes to the Trash. Dates and tags kept outside of the file, e.g. by Finder, aren't compared, and neither are `._x.jpg` files, where macOS keeps them on some external drives.
+-   If the content is different, both files stay. The one from the first directory gets a number, e.g. `x (2).jpg`.
+-   Files are only moved and renamed, never copied or changed. That's why both directories must be on the same disk.
+-   Files are compared only if they have the same name and are in the same subdirectory.
+-   In the end, the first directory goes to the Trash as a whole, with the identical files and `.DS_Store` files in it. This needs macOS 15 or newer.
+-   If there's any problem, e.g. a link in a subdirectory which is in both, or a file named as a directory, Cindy lists the problems and moves nothing.
+-   The rules about `foto` and `--force` apply to both directories.
+
+To sort a directory called `merge` or `sort`, use `cindy ./merge`.
+
 ## Development
 
 1.  You'll need [uv](https://docs.astral.sh/uv/) installed.

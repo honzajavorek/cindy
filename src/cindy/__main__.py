@@ -1,19 +1,47 @@
 """Command line interface"""
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import click
 
 from cindy.exiftool import read_metadata
+from cindy.folders import (
+    compare,
+    find_locked,
+    find_overlap,
+    list_leftovers,
+    move_safely,
+    move_with_companion,
+)
+from cindy.merge import plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.quarantine import read_apps
 from cindy.touchid import NotConfirmedError, confirm
+from cindy.trash import TrashError, check_trash, move_to_trash
 
 
-@click.command()
+class DefaultGroup(click.Group):
+    """Commands where sorting is the default one, so that its name can be left out"""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        """Add the name of the default command if there's none"""
+        if not args or args[0] not in {*self.commands, "--help"}:
+            args = ["sort", *args]
+        return super().parse_args(ctx, args)
+
+
+@click.group(cls=DefaultGroup)
+def main() -> None:
+    """Sort photos and videos to directories, or merge two directories
+
+    Sorting is the default, so "cindy DIRECTORY" is the same as "cindy sort DIRECTORY".
+    """
+
+
+@main.command()
 @click.argument(
     "images_dir", type=click.Path(exists=True, path_type=Path), default=Path.cwd
 )
@@ -23,7 +51,7 @@ from cindy.touchid import NotConfirmedError, confirm
     is_flag=True,
     help="Sort a directory which isn't allowed, after confirming it with Touch ID.",
 )
-def main(images_dir: Path, *, force: bool) -> None:
+def sort(images_dir: Path, *, force: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
     Screenshots, screen recordings, memes, files from chat apps, audio and other files
@@ -33,7 +61,7 @@ def main(images_dir: Path, *, force: bool) -> None:
 
     Refuses to work outside of directories meant for photos, unless forced.
     """
-    check_place(images_dir, force=force)
+    check_place(images_dir, "sort", force=force)
 
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir.resolve()}")
@@ -56,14 +84,84 @@ def main(images_dir: Path, *, force: bool) -> None:
         click.echo(f"Moving {move.source.name} to {target}, using {move.reason}")
         try:
             move.target.parent.mkdir(parents=True, exist_ok=True)
-            move.source.rename(move.target)
+            move_safely(move.source, move.target)
         except OSError as e:
             raise click.ClickException(
                 f"{e}. Moved {count} of {len(plan.moves)} files, run again for the rest"
             ) from e
 
 
-def check_place(directory: Path, *, force: bool) -> None:
+@main.command()
+@click.argument("source", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("target", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option(
+    "-f",
+    "--force",
+    is_flag=True,
+    help="Merge directories which aren't allowed, after confirming it with Touch ID.",
+)
+def merge(source: Path, target: Path, *, force: bool) -> None:
+    """Move everything from SOURCE to TARGET, including subdirectories
+
+    Subdirectories which are in both are merged, too. If TARGET already has a file of
+    the same name, identical files stay in SOURCE and different ones are moved under
+    a new name, e.g. x (2).jpg. Then SOURCE goes to the Trash with what's left in it.
+
+    Nothing in TARGET is ever changed. If there's any problem, nothing is moved.
+    """
+    for directory in (source, target):
+        check_place(directory, "merge", force=force)
+    try:
+        check_trash()
+    except TrashError as e:
+        raise click.ClickException(str(e)) from e
+    overlap = find_overlap(source, target)
+    if overlap:
+        raise click.ClickException(f"{overlap}. Nothing was moved")
+
+    click.echo(f"Merging {source.resolve()} into {target.resolve()}")
+    entries, problems = compare(source, target)
+    problems.extend(find_locked(entries))
+    if problems:
+        for problem in problems:
+            click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
+        raise click.ClickException("Nothing was moved")
+    plan = plan_merge(entries)
+
+    for count, move in enumerate(plan.moves):
+        name = move.source.relative_to(source)
+        new_name = move.target.relative_to(target)
+        click.echo(f"Moving {name} to {new_name}, using {move.reason}")
+        try:
+            move_with_companion(move)
+        except OSError as e:
+            raise click.ClickException(
+                f"{e}. Moved {count} of {len(plan.moves)} files and directories, "
+                "run again for the rest"
+            ) from e
+    trash_rest(source, plan.duplicates)
+
+
+def trash_rest(source: Path, duplicates: Sequence[Path]) -> None:
+    """Move the merged directory to the Trash, if there are only duplicates left"""
+    for path in duplicates:
+        click.echo(f"Trashing {path.relative_to(source)}, the target has the same file")
+    try:
+        unexpected = list_leftovers(source) - set(duplicates)
+        if unexpected:
+            raise click.ClickException(
+                f"{min(unexpected)} appeared during the merge. "
+                f"{source} wasn't moved to the Trash, run again for the rest"
+            )
+        move_to_trash(source)
+    except (OSError, TrashError) as e:
+        raise click.ClickException(
+            f"{e}. Everything else was moved, but {source} is still there"
+        ) from e
+    click.echo(f"Moved {source.resolve()} to the Trash")
+
+
+def check_place(directory: Path, action: str, *, force: bool) -> None:
     """Stop unless the directory is allowed, or the user confirms it"""
     directory = directory.resolve()
     allowed_dirs = [allowed.resolve() for allowed in ALLOWED_DIRS]
@@ -71,13 +169,14 @@ def check_place(directory: Path, *, force: bool) -> None:
         return
     if not force:
         raise click.ClickException(
-            f"Refusing to sort {directory}. It must be inside "
+            f"Refusing to {action} {directory}. It must be inside "
             f"{', '.join(map(str, ALLOWED_DIRS))}, or a directory in its path "
             f'must have "{PHOTOS_WORD}" in the name (upper or lower case). '
-            "Use --force to sort it anyway, you'll have to confirm it with Touch ID"
+            f"Use --force to {action} it anyway, you'll have to confirm it "
+            "with Touch ID"
         )
     try:
-        confirm(f"sort all files in {directory}")
+        confirm(f"{action} all files in {directory}")
     except NotConfirmedError as e:
         raise click.ClickException(f"Not confirmed with Touch ID: {e}") from e
 

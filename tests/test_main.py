@@ -444,6 +444,28 @@ def test_says_how_far_it_got_if_moving_fails(
     assert tree(tmp_path) == {"2024-05-01/a.jpg", "b.jpg"}
 
 
+def test_does_not_overwrite_a_file_which_appears_while_sorting(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:01 10:00:00")
+    appeared = tmp_path / "2024-05-01" / "b.jpg"
+    rename = Path.rename
+
+    def rename_and_write(source: Path, target: Path) -> Path:
+        appeared.write_text("appeared")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", rename_and_write)
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "already exists. Moved 1 of 2 files" in result.output
+    assert appeared.read_text() == "appeared"
+    assert (tmp_path / "b.jpg").exists()
+
+
 def test_separates_damaged_files(
     tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
 ) -> None:
@@ -504,10 +526,10 @@ def test_real_rules(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # On macOS, /tmp is a link
     for path in ("/tmp", "/tmp/cindy/a", "/Users/honza/Code/cindy/a"):  # noqa: S108
-        check_place(Path(path), force=False)
+        check_place(Path(path), "sort", force=False)
     for path in ("/", "/Users/honza", "/Users/honza/Code/other"):
         with pytest.raises(ClickException, match="Refusing to sort"):
-            check_place(Path(path), force=False)
+            check_place(Path(path), "sort", force=False)
 
 
 @pytest.mark.usefixtures("_refused")
