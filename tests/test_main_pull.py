@@ -40,7 +40,6 @@ if command == "list":
             os.remove(path)
         for path, content in state["overwrite"].items():
             Path(path).write_text(content)
-    emit({"disk": "/"})
     for item in state["items_later" if again else "items"]:
         emit(item)
     emit(state["left_out"])

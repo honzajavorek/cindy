@@ -1,20 +1,16 @@
 """Command line interface"""
 
-import filecmp
 import os
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
-from uuid import uuid4
 
 import click
 
 from cindy import photos
 from cindy.exiftool import read_metadata
-from cindy.filedates import set_dates
 from cindy.folders import (
     compare,
     find_locked,
@@ -24,25 +20,19 @@ from cindy.folders import (
     is_impostor,
     is_locked,
     list_leftovers,
-    move_safely,
 )
 from cindy.merge import IMPOSTOR, companion_path, plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.pull import (
     Download,
-    Item,
     choose_items,
-    choose_name,
     count_items,
     describe,
-    find_trashable,
-    find_versions,
     format_size,
-    is_temporary_name,
     plan_items,
-    temporary_name,
 )
+from cindy.pulling import download_items, trash_leftovers, trash_pulled
 from cindy.quarantine import read_apps
 from cindy.touchid import NotConfirmedError, confirm
 from cindy.transaction import Transaction
@@ -165,14 +155,6 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
     click.echo(f"Moved {source} to the Trash")
 
 
-@dataclass(frozen=True, slots=True)
-class Pulled:
-    """A downloaded item, and where its files are, with the sizes they should have"""
-
-    item: Item
-    files: tuple[tuple[Path, int], ...]
-
-
 @main.command()
 @click.argument(
     "directory",
@@ -265,7 +247,7 @@ def report_dry_run(plans: Sequence[Sequence[Download]]) -> None:
     """Say how much would be downloaded"""
     summary = f"Would pull {count_items(len(plans))}"
     if plans:
-        size = sum(download.resource.size or 0 for plan in plans for download in plan)
+        size = sum(download.size for plan in plans for download in plan)
         # Items are chosen oldest first
         first = plans[0][0].item.taken.astimezone()
         last = plans[-1][0].item.taken.astimezone()
@@ -273,148 +255,6 @@ def report_dry_run(plans: Sequence[Sequence[Download]]) -> None:
             f", {format_size(size)}, taken from {first:%Y-%m-%d} to {last:%Y-%m-%d}"
         )
     click.echo(summary)
-
-
-def trash_leftovers(directory: Path) -> None:
-    """Move incomplete files of an interrupted run to the Trash"""
-    for path in sorted(directory.iterdir()):
-        if is_temporary_name(path.name) and path.is_file() and not path.is_symlink():
-            click.echo(f"Trashing {path.name}, left from an interrupted run")
-            move_to_trash(path)
-
-
-def download_items(
-    directory: Path, plans: Sequence[Sequence[Download]], problems: list[str]
-) -> list[Pulled]:
-    """Download all files, and return the items which have all of them in place"""
-    pending = [
-        (download, directory / temporary_name(uuid4().hex))
-        for plan in plans
-        for download in plan
-    ]
-    files: dict[str, list[tuple[Path, int]]] = {}
-    jobs = [make_job(download, temporary) for download, temporary in pending]
-    try:
-        # Closing stops the script, so that it doesn't write anymore
-        with closing(photos.download(jobs)) as results:
-            for number, result in enumerate(results):
-                download, temporary = pending[number]
-                if result.status == "no space":
-                    message = "Not enough free space, stopped downloading"
-                    click.echo(message)
-                    problems.append(message)
-                    continue
-                name = describe(download.item)
-                if result.status == "failed":
-                    problems.append(f"Problem with {name}: {result.reason}")
-                    continue
-                try:
-                    path = keep_file(temporary, download)
-                except OSError as e:
-                    problems.append(f"Problem with {name}: {e}")
-                    continue
-                size = download.resource.size or 0
-                files.setdefault(download.item.id, []).append((path, size))
-    finally:
-        trash_temporary((temporary for _, temporary in pending), problems)
-    return [
-        Pulled(plan[0].item, tuple(files[plan[0].item.id]))
-        for plan in plans
-        if len(files.get(plan[0].item.id, [])) == len(plan)
-    ]
-
-
-def make_job(download: Download, path: Path) -> photos.Job:
-    """Ask the script to download the file to the path"""
-    resource = download.resource
-    return photos.Job(
-        download.item.id,
-        resource.index,
-        resource.name,
-        resource.kind,
-        resource.size or 0,
-        str(path),
-    )
-
-
-def keep_file(temporary: Path, download: Download) -> Path:
-    """Give the downloaded file its name, or find the identical one already there"""
-    size = temporary.stat().st_size
-    if size != download.resource.size:
-        raise OSError(f"got {size} of {download.resource.size} bytes")
-    set_dates(temporary, download.item.taken)
-    directory = temporary.parent
-    names = [path.name for path in directory.iterdir()]
-    for name in find_versions(download.name, names):
-        path = directory / name
-        if (
-            not path.is_symlink()
-            and path.is_file()
-            and filecmp.cmp(path, temporary, shallow=False)
-        ):
-            click.echo(f"Already there: {name}")
-            return path
-    path = directory / choose_name(download.name, names)
-    move_safely(temporary, path)
-    click.echo(f"Downloaded {path.name}")
-    return path
-
-
-def trash_temporary(paths: Iterable[Path], problems: list[str]) -> None:
-    """Move files which didn't get their names to the Trash"""
-    for path in paths:
-        if os.path.lexists(path):
-            try:
-                move_to_trash(path)
-            except TrashError as e:
-                problems.append(str(e))
-
-
-def trash_pulled(done: Sequence[Pulled], problems: list[str]) -> None:
-    """Move downloaded items to Recently Deleted, if it's still safe"""
-    if not done:
-        return
-    click.echo("Reading Apple Photos again before trashing")
-    try:
-        library = photos.read_library()
-        ready = find_ready(done, library.items, problems)
-        if not ready:
-            return
-        confirm(f"move {count_items(len(ready))} to Recently Deleted in Apple Photos")
-        if photos.trash(item.id for item in ready):
-            click.echo(f"Moved {count_items(len(ready))} to Recently Deleted")
-        else:
-            problems.append("Nothing was trashed, you declined it in macOS")
-    except photos.PhotosError as e:
-        problems.append(f"Nothing was trashed: {e}")
-    except NotConfirmedError as e:
-        problems.append(f"Nothing was trashed, not confirmed with Touch ID: {e}")
-
-
-def find_ready(
-    done: Sequence[Pulled], current: Iterable[Item], problems: list[str]
-) -> list[Item]:
-    """Choose items which haven't changed, and whose files are still in place"""
-    same = {item.id for item in find_trashable((each.item for each in done), current)}
-    ready: list[Item] = []
-    for pulled in done:
-        name = describe(pulled.item)
-        if pulled.item.id not in same:
-            problems.append(f"Problem with {name}: changed or gone in Apple Photos")
-            continue
-        wrong = [path for path, size in pulled.files if not is_file_of(path, size)]
-        if wrong:
-            problems.append(
-                f"Problem with {name}: {wrong[0].name} is missing or has a wrong size"
-            )
-            continue
-        ready.append(pulled.item)
-    return ready
-
-
-def is_file_of(path: Path, size: int) -> bool:
-    """Tell whether there's a file of the size, not a link"""
-    return not path.is_symlink() and path.is_file() and path.stat().st_size == size
 
 
 def trash_rest(source: Path, duplicates: Sequence[Path]) -> None:

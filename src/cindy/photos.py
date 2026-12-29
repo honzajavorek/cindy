@@ -29,12 +29,11 @@ class PhotosError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Library:
-    """What's in Apple Photos, and on which disk
+    """What's in Apple Photos
 
     Audio and items which can't be deleted are left out, only counted.
     """
 
-    disk: str
     items: tuple[Item, ...]
     audio: int
     undeletable: int
@@ -82,17 +81,13 @@ def job_input(jobs: Iterable[Job]) -> str:
 
 
 def parse_list(output: str) -> Library:
-    """Read the disk of the library, the items, then the counts of left out ones"""
+    """Read the items, then the counts of left out ones"""
     lines = output.splitlines()
     if not lines:
         raise PhotosError("Photos printed nothing")
-    disk = _str(_fields(_line(lines[0]), frozenset({"disk"}))["disk"])
-    if len(lines) == 1:
-        raise PhotosError("Photos didn't finish listing")
     left_out = _fields(_line(lines[-1]), frozenset({"audio", "undeletable"}))
     return Library(
-        disk,
-        tuple(_item(_line(line)) for line in lines[1:-1]),
+        tuple(_item(_line(line)) for line in lines[:-1]),
         _int(left_out["audio"]),
         _int(left_out["undeletable"]),
     )

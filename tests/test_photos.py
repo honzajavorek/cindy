@@ -56,7 +56,7 @@ def job(index: int = 0, name: str = "IMG_1234.HEIC") -> Job:
 
 def resource_list(**changes: object) -> str:
     resource = {"index": 0, "kind": 1, "name": "a", "size": 1} | changes
-    return lines({"disk": "/"}, item_dict(resources=[resource]), LEFT_OUT)
+    return lines(item_dict(resources=[resource]), LEFT_OUT)
 
 
 @pytest.fixture
@@ -81,7 +81,6 @@ def test_job_line_has_the_keys_the_script_reads() -> None:
 
 def test_parse_list() -> None:
     output = lines(
-        {"disk": "/Volumes/Disk"},
         item_dict(
             resources=[
                 {"index": 0, "kind": 1, "name": "IMG_1234.HEIC", "size": 1000},
@@ -92,7 +91,6 @@ def test_parse_list() -> None:
     )
 
     assert parse_list(output) == Library(
-        "/Volumes/Disk",
         (
             Item(
                 "A1",
@@ -110,9 +108,7 @@ def test_parse_list() -> None:
 
 
 def test_parse_list_of_empty_library() -> None:
-    output = lines({"disk": "/"}, LEFT_OUT)
-
-    assert parse_list(output) == Library("/", (), audio=0, undeletable=0)
+    assert parse_list(lines(LEFT_OUT)) == Library((), audio=0, undeletable=0)
 
 
 def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
@@ -125,21 +121,18 @@ def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
         "",
         "not JSON\n",
         lines([1, 2]),
-        lines({"disk": "/", "extra": 1}),
-        lines({"disk": 1}),
-        lines({"disk": "/"}),
-        lines({"disk": "/"}, item_dict()),
-        lines({"disk": "/"}, {"disk": "/"}, LEFT_OUT),
-        lines({"disk": "/"}, LEFT_OUT, item_dict()),
-        lines({"disk": "/"}, {"audio": 0}),
-        lines({"disk": "/"}, {"audio": "0", "undeletable": 0}),
-        lines({"disk": "/"}, {"audio": 0, "undeletable": None}),
-        lines({"disk": "/"}, item_dict(extra=1), LEFT_OUT),
-        lines({"disk": "/"}, item_dict(id=1), LEFT_OUT),
-        lines({"disk": "/"}, item_dict(taken="yesterday"), LEFT_OUT),
-        lines({"disk": "/"}, item_dict(changed="2031-05-21T11:00:00.000"), LEFT_OUT),
-        lines({"disk": "/"}, item_dict(resources="none"), LEFT_OUT),
-        lines({"disk": "/"}, item_dict(resources=[7]), LEFT_OUT),
+        lines(item_dict()),
+        lines(LEFT_OUT, LEFT_OUT),
+        lines(LEFT_OUT, item_dict()),
+        lines({"audio": 0}),
+        lines({"audio": "0", "undeletable": 0}),
+        lines({"audio": 0, "undeletable": None}),
+        lines(item_dict(extra=1), LEFT_OUT),
+        lines(item_dict(id=1), LEFT_OUT),
+        lines(item_dict(taken="yesterday"), LEFT_OUT),
+        lines(item_dict(changed="2031-05-21T11:00:00.000"), LEFT_OUT),
+        lines(item_dict(resources="none"), LEFT_OUT),
+        lines(item_dict(resources=[7]), LEFT_OUT),
         resource_list(index=True),
         resource_list(size="1"),
         resource_list(kind="1"),
@@ -218,11 +211,10 @@ def test_parse_trash_refused() -> None:
 
 
 def test_read_library(fake: Path) -> None:
-    (fake / "list").write_text(lines({"disk": "/"}, item_dict(), LEFT_OUT))
+    (fake / "list").write_text(lines(item_dict(), LEFT_OUT))
 
     library = read_library()
 
-    assert library.disk == "/"
     assert [item.id for item in library.items] == ["A1"]
 
 

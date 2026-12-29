@@ -1,6 +1,7 @@
 import unicodedata
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 
@@ -79,7 +80,7 @@ def test_plan_downloads_originals_under_their_names(
     photo = item(*resources)
 
     assert plan_downloads(photo) == tuple(
-        Download(photo, each, each.name) for each in resources
+        Download(photo, each, each.name, cast("int", each.size)) for each in resources
     )
 
 
@@ -354,6 +355,6 @@ def test_plan_items_separates_problems() -> None:
     bad = item(resource(ResourceKind.PHOTO_PROXY), PHOTO, item_id="bad")
 
     assert plan_items([bad, good]) == (
-        ((Download(good, PHOTO, PHOTO.name),),),
+        ((Download(good, PHOTO, PHOTO.name, 1000),),),
         (Problem(bad, "unknown kind of file 19"),),
     )

@@ -1,7 +1,7 @@
 // Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
 // and exits with an error if anything unexpected happens.
 //
-//   list      {"disk": path}, then {"id", "taken", "changed", "resources":
+//   list      {"id", "taken", "changed", "resources":
 //             [{"index", "kind", "name", "size" (or null)}]} of each item, and
 //             last {"audio", "undeletable"}: counts of the items left out
 //   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
@@ -118,7 +118,6 @@ func assets<T>(_ result: PHFetchResult<T>) -> [T] {
 }
 
 func list() {
-    emit(["disk": libraryDisk()])
     let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     var audio = 0
     var undeletable = 0

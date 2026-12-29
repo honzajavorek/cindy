@@ -93,6 +93,7 @@ class Download:
     item: Item
     resource: Resource
     name: str
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,10 +129,10 @@ def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:
     for resource in item.resources:
         if resource.kind in LEFT_OUT:
             continue
-        name = name_file(item, resource)
-        if isinstance(name, Problem):
-            return name
-        downloads.append(Download(item, resource, name))
+        download = plan_file(item, resource)
+        if isinstance(download, Problem):
+            return download
+        downloads.append(download)
     return tuple(downloads)
 
 
@@ -150,18 +151,22 @@ def plan_items(
     return tuple(plans), tuple(problems)
 
 
-def name_file(item: Item, resource: Resource) -> str | Problem:
-    """Get the name to save the file under, or explain why it can't be saved"""
+def plan_file(item: Item, resource: Resource) -> Download | Problem:
+    """Plan how to download the file, or explain why it can't be saved"""
     if resource.kind not in ORIGINALS and resource.kind not in EDITED:
         return Problem(item, f"unknown kind of file {resource.kind}")
-    if not resource.size:
+    size = resource.size
+    if not size:
         return Problem(item, "unknown or zero size")
     name = resource.name
     if not name or name.startswith(".") or "/" in name:
         return Problem(item, f"unusable name {name!r}")
     if resource.kind in ORIGINALS:
-        return name
-    return name_edited(item, ResourceKind(resource.kind), name)
+        return Download(item, resource, name, size)
+    edited = name_edited(item, ResourceKind(resource.kind), name)
+    if isinstance(edited, Problem):
+        return edited
+    return Download(item, resource, edited, size)
 
 
 def name_edited(item: Item, kind: ResourceKind, name: str) -> str | Problem:
