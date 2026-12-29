@@ -217,13 +217,11 @@ def _run(args: tuple[str, ...], text: str, warn: Warn) -> Generator[str]:
         )
         stdin = cast("IO[bytes]", process.stdin)
         stdout = cast("IO[bytes]", process.stdout)
-        said: list[bytes] = []
         unfinished = b""
 
         def pass_on(*, rest: bool = False) -> None:
             nonlocal unfinished
             new = reader.read()
-            said.append(new)
             *complete, unfinished = (unfinished + new).split(b"\n")
             if rest and unfinished:
                 complete.append(unfinished)
@@ -259,12 +257,13 @@ def _run(args: tuple[str, ...], text: str, warn: Warn) -> Generator[str]:
             process.wait()
             stdout.close()
             pass_on(rest=True)
-        _check_exit(process.returncode, b"".join(said).decode(errors="replace"))
+        _check_exit(process.returncode)
 
 
-def _check_exit(code: int, error: str) -> None:
+def _check_exit(code: int) -> None:
+    # Why it failed, it has said on stderr, which has been passed on
     if code != 0:
-        raise PhotosError(error.strip() or f"exit status {code}")
+        raise PhotosError(f"{SCRIPT.name} failed with exit status {code}")
 
 
 def _line(line: str) -> object:

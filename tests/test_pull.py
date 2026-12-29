@@ -22,8 +22,8 @@ from cindy.pull import (
     format_duration,
     format_progress,
     format_size,
+    is_dated_as,
     is_log_name,
-    is_rendering_of,
     is_temporary_name,
     keep_bursts_whole,
     log_name,
@@ -229,10 +229,10 @@ def test_plan_downloads_problem_with_slow_motion_of_unknown_size() -> None:
     ("size", "seconds_off", "expected"),
     [(1, 0, True), (1, 1.9, True), (1, -1.9, True), (1, 2, False), (0, 0, False)],
 )
-def test_is_rendering_of(size: int, seconds_off: float, *, expected: bool) -> None:
+def test_is_dated_as(size: int, seconds_off: float, *, expected: bool) -> None:
     modified = NOW.timestamp() + seconds_off
 
-    assert is_rendering_of(size, modified, NOW) is expected
+    assert is_dated_as(size, modified, NOW) is expected
 
 
 def test_kinds_have_the_values_of_photokit() -> None:
@@ -507,17 +507,23 @@ def test_format_progress() -> None:
     progress = Progress(2, 3, 1, 2, 250_000_000, 1_000_000_000)
 
     assert format_progress(progress, 60) == (
-        "[#####...............]  25%  250.0 MB of 1.0 GB, 2/3 files, 1/2 items, "
-        "about 3 min left"
+        "[#####...............]  25%, about 3 min left, "
+        "250.0 MB of 1.0 GB, 2/3 files, 1/2 items"
     )
 
 
 def test_format_progress_estimates_without_the_skipped() -> None:
     progress = Progress(2, 3, 1, 2, 500, 1000, skipped_bytes=250)
 
-    assert format_progress(progress, 60).endswith("about 2 min left")
+    assert "about 2 min left" in format_progress(progress, 60)
     skipped_only = Progress(1, 3, 1, 2, 250, 1000, skipped_bytes=250)
     assert format_progress(skipped_only, 60).endswith("1/2 items")
+
+
+def test_format_progress_of_a_large_library_keeps_the_estimate_in_80_columns() -> None:
+    progress = Progress(1, 123_456, 1, 100_000, 10**9, 2_000 * 10**9)
+
+    assert "about 33 h 19 min left" in format_progress(progress, 60)[:79]
 
 
 def test_format_progress_at_the_start() -> None:

@@ -26,7 +26,7 @@ from cindy.pull import (
     find_versions,
     format_progress,
     format_size,
-    is_rendering_of,
+    is_dated_as,
     is_temporary_name,
     keep_bursts_whole,
     measure_progress,
@@ -240,7 +240,7 @@ def is_same(path: Path, temporary: Path, download: Download) -> bool:
     """Tell whether the file can be used instead of the downloaded one"""
     if download.rendered:
         info = path.stat()
-        return is_rendering_of(info.st_size, info.st_mtime, download.item.taken)
+        return is_dated_as(info.st_size, info.st_mtime, download.item.taken)
     return filecmp.cmp(path, temporary, shallow=False)
 
 

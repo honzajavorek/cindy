@@ -289,16 +289,17 @@ def test_read_library_refused(fake: Path) -> None:
         read_library(SINCE)
 
 
-@pytest.mark.parametrize(
-    ("error", "message"),
-    [("can't find the library\n", "can't find the library"), ("", "exit status 1")],
-)
-def test_read_library_fails(fake: Path, error: str, message: str) -> None:
-    (fake / "error").write_text(error)
+FAILED = "^photos.swift failed with exit status 1$"
+
+
+def test_read_library_fails(fake: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (fake / "error").write_text("can't find the library\n")
     (fake / "status").write_text("1")
 
-    with pytest.raises(PhotosError, match=message):
+    with pytest.raises(PhotosError, match=FAILED):
         read_library(SINCE)
+    # Said once, as the script printed it
+    assert capsys.readouterr().err == "can't find the library\n"
 
 
 def test_look_up(fake: Path) -> None:
@@ -311,12 +312,13 @@ def test_look_up(fake: Path) -> None:
     assert (fake / "input").read_text() == "A1\nB2\n"
 
 
-def test_look_up_fails(fake: Path) -> None:
+def test_look_up_fails(fake: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (fake / "error").write_text("an item without a date\n")
     (fake / "status").write_text("1")
 
-    with pytest.raises(PhotosError, match="an item without a date"):
+    with pytest.raises(PhotosError, match=FAILED):
         look_up(["A1"])
+    assert capsys.readouterr().err == "an item without a date\n"
 
 
 def test_trash(fake: Path) -> None:
@@ -332,12 +334,13 @@ def test_trash_declined(fake: Path) -> None:
     assert trash(["A1"]) is False
 
 
-def test_trash_fails(fake: Path) -> None:
+def test_trash_fails(fake: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (fake / "error").write_text("found only 1 of 2 items\n")
     (fake / "status").write_text("1")
 
-    with pytest.raises(PhotosError, match="found only 1 of 2 items"):
+    with pytest.raises(PhotosError, match=FAILED):
         trash(["A1", "B2"])
+    assert capsys.readouterr().err == "found only 1 of 2 items\n"
 
 
 def test_download_yields_results_in_order(fake: Path) -> None:
@@ -377,12 +380,15 @@ def test_download_refused(fake: Path) -> None:
         list(download([job()]))
 
 
-def test_download_fails_with_script(fake: Path) -> None:
+def test_download_fails_with_script(
+    fake: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     (fake / "error").write_text("unknown free space\n")
     (fake / "status").write_text("1")
 
-    with pytest.raises(PhotosError, match="unknown free space"):
+    with pytest.raises(PhotosError, match=FAILED):
         list(download([job()]))
+    assert capsys.readouterr().err == "unknown free space\n"
 
 
 def test_download_of_many_files_by_a_script_which_exits_at_once(
@@ -392,8 +398,10 @@ def test_download_of_many_files_by_a_script_which_exits_at_once(
     command = ("sh", "-c", "echo 'gone at once' >&2; exit 1")
     monkeypatch.setattr(photos, "COMMAND", command)
 
-    with pytest.raises(PhotosError, match="gone at once"):
-        list(download([job(index) for index in range(5000)]))
+    said: list[str] = []
+    with pytest.raises(PhotosError, match=FAILED):
+        list(download([job(index) for index in range(5000)], warn=said.append))
+    assert said == ["gone at once"]
 
 
 def test_download_misses_results(fake: Path) -> None:
@@ -454,8 +462,10 @@ def test_download_with_a_lot_of_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script))
 
-    with pytest.raises(PhotosError, match="x the end"):
-        list(download([job()]))
+    said: list[str] = []
+    with pytest.raises(PhotosError, match=FAILED):
+        list(download([job()], warn=said.append))
+    assert said == ["x" * 200_000 + " the end"]
 
 
 def test_swift_script_compiles() -> None:

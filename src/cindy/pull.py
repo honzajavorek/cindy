@@ -295,11 +295,13 @@ def find_versions(name: str, taken: Iterable[str]) -> tuple[str, ...]:
     )
 
 
-def is_rendering_of(size: int, modified: float, taken: datetime) -> bool:
-    """Tell whether a file named as the rendering is the one of an earlier run
+def is_dated_as(size: int, modified: float, taken: datetime) -> bool:
+    """Tell whether the file isn't empty and was modified when the item was taken
 
-    Each export differs, so the content can't be compared. A complete download has the
-    date the item was taken, as precisely as disks can keep it.
+    A complete download has that date, as precisely as disks can keep it. It tells a
+    rendering of an earlier run, as each export differs and the content can't be
+    compared. With the size, it also tells an original which needn't be downloaded
+    again, and so may be trashed in Apple Photos without comparing bytes.
     """
     return size > 0 and abs(modified - taken.timestamp()) < DATE_PRECISION
 
@@ -387,7 +389,7 @@ def find_present(
                 for name in (
                     files if download.rendered else by_size.get(download.size, ())
                 )
-                if is_rendering_of(*files[name], download.item.taken)
+                if is_dated_as(*files[name], download.item.taken)
             ),
         )
         for download in downloads
@@ -402,20 +404,22 @@ def find_present(
 
 
 def format_progress(progress: Progress, elapsed: float) -> str:
-    """Draw the progress bar, estimating the time left from the seconds so far"""
+    """Draw the progress bar, estimating the time left from the seconds so far
+
+    The estimate comes first, so that a narrow terminal cuts off something else.
+    """
     done = progress.bytes_done / progress.bytes if progress.bytes else 1
     filled = int(done * BAR_WIDTH)
-    line = (
-        f"[{'#' * filled}{'.' * (BAR_WIDTH - filled)}] {int(done * 100):3}%  "
-        f"{format_size(progress.bytes_done)} of {format_size(progress.bytes)}, "
-        f"{progress.files_done}/{progress.files} files, "
-        f"{progress.items_done}/{progress.items} items"
-    )
+    bar = f"[{'#' * filled}{'.' * (BAR_WIDTH - filled)}] {int(done * 100):3}%"
     downloaded = progress.bytes_done - progress.skipped_bytes
     if downloaded and progress.bytes_done < progress.bytes:
         left = elapsed * (progress.bytes - progress.bytes_done) / downloaded
-        line += f", {format_duration(left)} left"
-    return line
+        bar += f", {format_duration(left)} left"
+    return (
+        f"{bar}, {format_size(progress.bytes_done)} of {format_size(progress.bytes)}, "
+        f"{progress.files_done}/{progress.files} files, "
+        f"{progress.items_done}/{progress.items} items"
+    )
 
 
 def format_duration(seconds: float) -> str:

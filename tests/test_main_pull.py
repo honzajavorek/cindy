@@ -415,8 +415,10 @@ def test_script_crashes(library: Library, target: Path, trashed: Path) -> None:
     result = library.run(target)
 
     assert result.exit_code == 1
-    assert "the script crashed" in result.output
-    assert "Nothing was trashed" in result.output
+    assert result.output.count("the script crashed") == 1
+    assert "Nothing was trashed: photos.swift failed with exit status 1" in (
+        result.output
+    )
     assert read(target) == {"IMG_1.HEIC": "one"}
     assert list(read(trashed).values()) == ["t"]
     assert library.log("trashed_ids") == []
@@ -568,7 +570,8 @@ def test_trashing_fails(library: Library, target: Path) -> None:
     result = library.run(target)
 
     assert result.exit_code == 1
-    assert "can't trash" in result.output
+    assert result.output.count("can't trash") == 1
+    assert "Nothing was trashed: photos.swift failed" in result.output
 
 
 def test_cannot_look_the_items_up(library: Library, target: Path) -> None:
@@ -578,7 +581,8 @@ def test_cannot_look_the_items_up(library: Library, target: Path) -> None:
     result = library.run(target)
 
     assert result.exit_code == 1
-    assert "Nothing was trashed: can't look up" in result.output
+    assert result.output.count("can't look up") == 1
+    assert "Nothing was trashed: photos.swift failed" in result.output
     assert library.log("trashed_ids") == []
 
 
@@ -822,9 +826,9 @@ def test_shows_a_progress_bar_in_a_terminal(
     result = library.run(target)
 
     assert result.exit_code == 1
-    assert "  0%  0.0 MB of 4.0 MB, 0/2 files, 0/2 items" in result.stderr
-    assert " 25%  1.0 MB of 4.0 MB, 1/2 files, 1/2 items" in result.stderr
-    assert "100%  4.0 MB of 4.0 MB, 2/2 files, 2/2 items" in result.stderr
+    assert "  0%, 0.0 MB of 4.0 MB, 0/2 files, 0/2 items" in result.stderr
+    assert "1.0 MB of 4.0 MB, 1/2 files, 1/2 items" in result.stderr
+    assert "100%, 4.0 MB of 4.0 MB, 2/2 files, 2/2 items" in result.stderr
     # The problem has a line of its own, the bar is wiped before it
     assert "\rProblem with IMG_2.HEIC from " in result.stderr
 
