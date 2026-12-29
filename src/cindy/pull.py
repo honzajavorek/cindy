@@ -414,7 +414,7 @@ def format_progress(progress: Progress, elapsed: float) -> str:
     downloaded = progress.bytes_done - progress.skipped_bytes
     if downloaded and progress.bytes_done < progress.bytes:
         left = elapsed * (progress.bytes - progress.bytes_done) / downloaded
-        line += f", about {format_duration(left)} left"
+        line += f", {format_duration(left)} left"
     return line
 
 
@@ -423,4 +423,4 @@ def format_duration(seconds: float) -> str:
     if seconds < SECONDS_IN_MINUTE:
         return "less than a minute"
     hours, minutes = divmod(ceil(seconds / SECONDS_IN_MINUTE), 60)
-    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
+    return f"about {hours} h {minutes} min" if hours else f"about {minutes} min"

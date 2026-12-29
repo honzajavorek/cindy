@@ -533,9 +533,9 @@ def test_format_progress_of_nothing() -> None:
     [
         (0, "less than a minute"),
         (59, "less than a minute"),
-        (61, "2 min"),
-        (3600, "1 h 0 min"),
-        (7300, "2 h 2 min"),
+        (61, "about 2 min"),
+        (3600, "about 1 h 0 min"),
+        (7300, "about 2 h 2 min"),
     ],
 )
 def test_format_duration(seconds: float, text: str) -> None:
