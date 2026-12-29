@@ -19,6 +19,7 @@ NOW = datetime.now(UTC).replace(microsecond=0)
 # Stands in for photos.swift. What it does is described by library.json next to it
 FAKE = r"""
 import json, os, signal, sys, time
+from datetime import datetime
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -32,19 +33,37 @@ def log(name, value):
     with (root / name).open("a") as file:
         file.write(json.dumps(value) + "\n")
 
+def is_recent(item, since):
+    return datetime.fromisoformat(item["taken"]).timestamp() >= since
+
 if command == "list":
-    log("lists", None)
-    again = len((root / "lists").read_text().splitlines()) > 1
-    if again and state["list_fails"]:
-        sys.exit("can't list")
-    if again:
-        for path in state["delete"]:
-            os.remove(path)
-        for path, content in state["overwrite"].items():
-            Path(path).write_text(content)
-    for item in state["items_later" if again else "items"]:
-        emit(item)
-    emit(state["left_out"])
+    since = float(sys.argv[3])
+    log("lists", since)
+    items = state["items"]
+    bursts = {item["burst"] for item in items if is_recent(item, since)} - {None}
+    older = 0
+    for item in items:
+        if is_recent(item, since) or item["burst"] in bursts:
+            emit(item)
+        else:
+            older += 1
+    dates = [datetime.fromisoformat(item["taken"]) for item in items]
+    newest = max(dates).isoformat() if dates else None
+    emit(state["left_out"] | {"older": older, "newest": newest})
+elif command == "lookup":
+    ids = sys.stdin.read().splitlines()
+    log("lookups", ids)
+    if state["lookup_fails"]:
+        sys.exit("can't look up")
+    for path in state["delete"]:
+        os.remove(path)
+    for path, content in state["overwrite"].items():
+        Path(path).write_text(content)
+    items = state["items_later"]
+    bursts = {item["burst"] for item in items if item["id"] in ids} - {None}
+    for item in items:
+        if item["id"] in ids or item["burst"] in bursts:
+            emit(item)
 elif command == "download":
     for line in sys.stdin.read().splitlines():
         job = json.loads(line)
@@ -95,7 +114,7 @@ class Library:
         self.overwrite: dict[str, str] = {}
         self.left_out = {"audio": 0, "undeletable": 0}
         self.trash = "done"
-        self.list_fails = False
+        self.lookup_fails = False
 
     def add(
         self,
@@ -195,6 +214,7 @@ def test_sets_dates_to_when_taken(library: Library, target: Path) -> None:
 def test_reports_older_and_left_out_ones(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"), days_old=40)
     library.add("B", ("IMG_2.HEIC", "two"), days_old=50)
+    library.add("C", ("IMG_3.HEIC", "three"), days_old=60)
     library.left_out = {"audio": 2, "undeletable": 3}
 
     result = library.run(target)
@@ -202,7 +222,7 @@ def test_reports_older_and_left_out_ones(library: Library, target: Path) -> None
     assert result.exit_code == 0, result.output
     newest = (NOW - timedelta(days=40)).astimezone()
     assert f"The newest item was taken on {newest:%Y-%m-%d %H:%M}" in result.output
-    assert "Leaving 2 older items alone" in result.output
+    assert "Leaving 3 older items alone" in result.output
     assert "Leaving out 2 audio items" in result.output
     assert "Leaving out 3 items which can't be deleted" in result.output
     assert read(target) == {}
@@ -215,6 +235,24 @@ def test_says_nothing_about_an_empty_library(library: Library, target: Path) -> 
     assert result.exit_code == 0, result.output
     assert "newest" not in result.output
     assert "Leaving" not in result.output
+
+
+def test_looks_up_only_the_downloaded_items(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.add("C", ("IMG_3.HEIC", "three"), days_old=40)
+    library.actions["B/0"] = "failed"
+
+    before = datetime.now(UTC) - timedelta(days=30)
+    result = library.run(target)
+    after = datetime.now(UTC) - timedelta(days=30)
+
+    assert result.exit_code == 1
+    [since] = library.log("lists")
+    assert isinstance(since, float)
+    assert before.timestamp() <= since <= after.timestamp()
+    assert library.log("lookups") == [["A"]]
+    assert library.log("trashed_ids") == [["A"]]
 
 
 def test_since_days_ago(library: Library, target: Path) -> None:
@@ -267,7 +305,7 @@ def test_dry_run_changes_nothing(library: Library, target: Path) -> None:
     )
     assert read(target) == {leftover.name: "half"}
     assert library.log("jobs") == []
-    assert len(library.log("lists")) == 1
+    assert library.log("lookups") == []
 
 
 def test_dry_run_of_nothing_with_a_problem(library: Library, target: Path) -> None:
@@ -512,14 +550,14 @@ def test_trashing_fails(library: Library, target: Path) -> None:
     assert "can't trash" in result.output
 
 
-def test_cannot_read_the_library_again(library: Library, target: Path) -> None:
+def test_cannot_look_the_items_up(library: Library, target: Path) -> None:
     library.add("A", ("IMG_1.HEIC", "one"))
-    library.list_fails = True
+    library.lookup_fails = True
 
     result = library.run(target)
 
     assert result.exit_code == 1
-    assert "Nothing was trashed: can't list" in result.output
+    assert "Nothing was trashed: can't look up" in result.output
     assert library.log("trashed_ids") == []
 
 
@@ -537,6 +575,19 @@ def test_an_item_changed_meanwhile(library: Library, target: Path) -> None:
     assert "changed or gone in Apple Photos" in result.output
     assert library.log("trashed_ids") == [["B"]]
     assert "Moving 1 item to Recently Deleted" in result.output
+
+
+def test_an_item_gone_meanwhile(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.items_later = library.items[1:]
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Problem with IMG_1.HEIC from " in result.output
+    assert "changed or gone in Apple Photos" in result.output
+    assert library.log("trashed_ids") == [["B"]]
 
 
 @pytest.mark.parametrize("change", ["delete", "overwrite"])

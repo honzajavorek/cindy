@@ -26,11 +26,12 @@ from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.pull import (
     Download,
-    choose_items,
     count_items,
     describe,
+    find_cutoff,
     format_size,
     plan_items,
+    sort_oldest_first,
 )
 from cindy.pulling import download_items, trash_leftovers, trash_pulled
 from cindy.quarantine import read_apps
@@ -183,15 +184,14 @@ def pull(directory: Path, *, days: int, dry_run: bool) -> None:
         except TrashError as e:
             raise click.ClickException(str(e)) from e
 
-    click.echo("Reading Apple Photos, which takes a while for a large library")
+    click.echo("Reading Apple Photos")
     try:
-        library = photos.read_library()
+        library = photos.read_library(find_cutoff(datetime.now(UTC), days))
     except photos.PhotosError as e:
         raise click.ClickException(str(e)) from e
-    chosen, older = choose_items(library.items, datetime.now(UTC), days)
-    report_library(library, older)
+    report_library(library)
 
-    plans, unplanned = plan_items(chosen)
+    plans, unplanned = plan_items(sort_oldest_first(library.items))
     problems = [
         f"Problem with {describe(problem.item)}: {problem.reason}"
         for problem in unplanned
@@ -227,7 +227,7 @@ def pull_items(
         trash_pulled(done, problems)
 
 
-def report_library(library: photos.Library, older: int) -> None:
+def report_library(library: photos.Library) -> None:
     """Say what's in Apple Photos and won't be pulled"""
     if library.audio:
         click.echo(f"Leaving out {library.audio} audio items")
@@ -235,11 +235,11 @@ def report_library(library: photos.Library, older: int) -> None:
         click.echo(
             f"Leaving out {count_items(library.undeletable)} which can't be deleted"
         )
-    if older:
-        click.echo(f"Leaving {older} older items alone")
-    if library.items:
+    if library.older:
+        click.echo(f"Leaving {library.older} older items alone")
+    if library.newest:
         # Shows whether the phone has uploaded everything
-        newest = max(item.taken for item in library.items).astimezone()
+        newest = library.newest.astimezone()
         click.echo(f"The newest item was taken on {newest:%Y-%m-%d %H:%M}")
 
 

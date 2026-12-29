@@ -85,7 +85,7 @@ What to expect:
 
 -   Access to Photos belongs to the app where the terminal runs, e.g. Terminal or Ghostty. Allow it in System Settings > Privacy & Security > Photos.
 -   Cindy says how many older items it leaves alone, and when the newest item was taken, so that you can see if the phone hasn't uploaded everything yet. `--dry-run` also says how many items it would pull, their size and dates, and changes nothing.
--   Listing a large library takes minutes, and Cindy does it twice, the second time before trashing.
+-   Cindy reads the details only of the items it pulls, and before trashing looks just those up again. That takes seconds, even with a large library, unless `--since-days-ago` reaches far back.
 -   Files have the bytes and names Apple Photos has, nothing is converted. Both their dates are set to when the photo was taken.
 -   Edited photos and videos are downloaded in both versions, e.g. `IMG_1234.HEIC` and `IMG_1234 (edited).HEIC`. Live Photos come with their videos. Data which only Apple Photos can use, i.e. the recipe of an edit, is left out.
 -   A burst is pulled whole: if any of its shots was taken in the last days, all of them are. Their files have ` (burst)` added to their names, e.g. `IMG_1234 (burst).HEIC` or `IMG_1234 (burst) (edited).HEIC`.

@@ -109,20 +109,14 @@ class Problem:
     reason: str
 
 
-def choose_items(
-    items: Iterable[Item], now: datetime, days: int
-) -> tuple[tuple[Item, ...], int]:
-    """Choose items taken in the last days, oldest first, and count the older ones
+def find_cutoff(now: datetime, days: int) -> datetime:
+    """Say since when items are pulled"""
+    return now - timedelta(days=days)
 
-    A burst with any shot taken in the last days is chosen whole.
-    """
-    since = now - timedelta(days=days)
-    every = sorted(items, key=lambda item: item.taken)
-    bursts = {item.burst for item in every if item.taken >= since} - {None}
-    chosen = tuple(
-        item for item in every if item.taken >= since or item.burst in bursts
-    )
-    return chosen, len(every) - len(chosen)
+
+def sort_oldest_first(items: Iterable[Item]) -> tuple[Item, ...]:
+    """Order items by when they were taken"""
+    return tuple(sorted(items, key=lambda item: item.taken))
 
 
 def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:

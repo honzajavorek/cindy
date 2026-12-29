@@ -14,6 +14,8 @@ from cindy.photos import (
     download,
     job_input,
     job_line,
+    look_up,
+    parse_items,
     parse_list,
     parse_result,
     parse_trash,
@@ -25,15 +27,17 @@ from cindy.pull import Item, Resource
 SCRIPT = photos.SCRIPT
 
 # Stands in for the script: each command prints the file named after it, its input
-# is saved to "input", and the files "status" and "error" make it fail
+# is saved to "input", its arguments to "args", and the files "status" and "error"
+# make it fail
 FAKE = (
-    'echo $$ > "$0/pid"; cat > "$0/input"; cat "$0/$1" 2>/dev/null; '
+    'echo "$@" > "$0/args"; cat > "$0/input"; cat "$0/$1" 2>/dev/null; '
     'cat "$0/error" >&2 2>/dev/null; exit "$(cat "$0/status" 2>/dev/null || echo 0)"'
 )
 
 REFUSED = {"result": "refused"}
 DONE = {"id": "A1", "index": 0, "result": "done"}
-LEFT_OUT = {"audio": 0, "undeletable": 0}
+LEFT_OUT = {"audio": 0, "undeletable": 0, "older": 0, "newest": None}
+SINCE = datetime(2031, 4, 20, 12, 0, 0, 500000, tzinfo=UTC)
 
 
 def lines(*objects: object) -> str:
@@ -88,7 +92,12 @@ def test_parse_list() -> None:
                 {"index": 1, "kind": 99, "name": "x.bin", "size": None},
             ]
         ),
-        {"audio": 2, "undeletable": 3},
+        {
+            "audio": 2,
+            "undeletable": 3,
+            "older": 4,
+            "newest": "2031-05-20T10:00:00.000Z",
+        },
     )
 
     assert parse_list(output) == Library(
@@ -106,6 +115,8 @@ def test_parse_list() -> None:
         ),
         audio=2,
         undeletable=3,
+        older=4,
+        newest=datetime(2031, 5, 20, 10, tzinfo=UTC),
     )
 
 
@@ -124,7 +135,9 @@ def test_parse_list_rejects_an_item_without_burst() -> None:
 
 
 def test_parse_list_of_empty_library() -> None:
-    assert parse_list(lines(LEFT_OUT)) == Library((), audio=0, undeletable=0)
+    assert parse_list(lines(LEFT_OUT)) == Library(
+        (), audio=0, undeletable=0, older=0, newest=None
+    )
 
 
 def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
@@ -140,9 +153,11 @@ def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
         lines(item_dict()),
         lines(LEFT_OUT, LEFT_OUT),
         lines(LEFT_OUT, item_dict()),
-        lines({"audio": 0}),
-        lines({"audio": "0", "undeletable": 0}),
-        lines({"audio": 0, "undeletable": None}),
+        lines({"audio": 0, "undeletable": 0}),
+        lines(LEFT_OUT | {"audio": "0"}),
+        lines(LEFT_OUT | {"undeletable": None}),
+        lines(LEFT_OUT | {"older": None}),
+        lines(LEFT_OUT | {"newest": "yesterday"}),
         lines(item_dict(extra=1), LEFT_OUT),
         lines(item_dict(id=1), LEFT_OUT),
         lines(item_dict(taken="yesterday"), LEFT_OUT),
@@ -166,6 +181,26 @@ def test_parse_list_rejects_unexpected_lines(output: str) -> None:
 def test_parse_list_refused() -> None:
     with pytest.raises(PhotosError, match="System Settings"):
         parse_list(lines(REFUSED))
+
+
+def test_parse_items() -> None:
+    output = lines(item_dict(), item_dict(id="B2"))
+
+    assert [item.id for item in parse_items(output)] == ["A1", "B2"]
+    assert parse_items("") == ()
+
+
+@pytest.mark.parametrize(
+    "output", ["not JSON\n", lines(LEFT_OUT), lines(item_dict(extra=1))]
+)
+def test_parse_items_rejects_unexpected_lines(output: str) -> None:
+    with pytest.raises(PhotosError):
+        parse_items(output)
+
+
+def test_parse_items_refused() -> None:
+    with pytest.raises(PhotosError, match="System Settings"):
+        parse_items(lines(REFUSED))
 
 
 def test_parse_result() -> None:
@@ -231,16 +266,17 @@ def test_parse_trash_refused() -> None:
 def test_read_library(fake: Path) -> None:
     (fake / "list").write_text(lines(item_dict(), LEFT_OUT))
 
-    library = read_library()
+    library = read_library(SINCE)
 
     assert [item.id for item in library.items] == ["A1"]
+    assert (fake / "args").read_text() == f"list {SINCE.timestamp()}\n"
 
 
 def test_read_library_refused(fake: Path) -> None:
     (fake / "list").write_text(lines(REFUSED))
 
     with pytest.raises(PhotosError, match="System Settings"):
-        read_library()
+        read_library(SINCE)
 
 
 @pytest.mark.parametrize(
@@ -252,7 +288,25 @@ def test_read_library_fails(fake: Path, error: str, message: str) -> None:
     (fake / "status").write_text("1")
 
     with pytest.raises(PhotosError, match=message):
-        read_library()
+        read_library(SINCE)
+
+
+def test_look_up(fake: Path) -> None:
+    (fake / "lookup").write_text(lines(item_dict()))
+
+    items = look_up(["A1", "B2"])
+
+    assert [item.id for item in items] == ["A1"]
+    assert (fake / "args").read_text() == "lookup\n"
+    assert (fake / "input").read_text() == "A1\nB2\n"
+
+
+def test_look_up_fails(fake: Path) -> None:
+    (fake / "error").write_text("an item without a date\n")
+    (fake / "status").write_text("1")
+
+    with pytest.raises(PhotosError, match="an item without a date"):
+        look_up(["A1"])
 
 
 def test_trash(fake: Path) -> None:

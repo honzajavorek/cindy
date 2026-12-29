@@ -33,8 +33,8 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - Each file is downloaded under a hidden temporary name in the same directory. It gets its real name only if its size is what Apple Photos says it should be. The rename never overwrites anything.
 - An item is done only when all its files are. Otherwise it stays in Apple Photos, Cindy lists it as a problem, and goes on with the next one. In the end, Cindy exits with an error.
 - An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
-- Before trashing, Cindy checks again that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
-- A burst is trashed only if every shot of it in this second listing passes. Otherwise the whole burst stays, with one problem line about it.
+- Before trashing, Cindy looks the downloaded items up again, and checks that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
+- A burst is trashed only if every shot of it which this lookup finds passes. Otherwise the whole burst stays, with one problem line about it.
 - A shot which iCloud hasn't brought to the Mac yet can't be seen, so the README tells the user to let syncing finish first when there's a burst. Cindy doesn't wait for it.
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
@@ -78,9 +78,10 @@ Shots which aren't the cover, hidden ones and picks get no handling of their own
 
 ## How
 
-- `photos.swift` talks to Apple Photos and does nothing else: it lists items as JSON, downloads files to paths it's given while watching free space, and trashes items by their IDs.
+- `photos.swift` talks to Apple Photos and does nothing else: it lists items taken since a date as JSON, looks items up by their IDs, downloads files to paths it's given while watching free space, and trashes items by their IDs.
 - `photos.py` runs the script and strictly parses what it prints.
-- `pull.py` is pure: chooses items by date, decides which files to download and how to name them, and which items are safe to trash.
+- Reading the files of an item takes about 2 ms, which is minutes for a large library. So the script gets the date, and only counts the older items. It also chooses the shots of a burst, as only it sees the older ones. Before trashing, only the downloaded items and the shots of their bursts are read.
+- `pull.py` is pure: says since when to pull, decides which files to download and how to name them, and which items are safe to trash.
 - `__main__.py` adds the command. `trash.py` and `number_path()` are reused.
 - Tests replace the script with a fake one, so they never touch the real library. The real script is only type-checked, as `touchid.swift` is. Downloading and trashing are tried by hand.
 - `AGENTS.md` gets the exception from all or nothing, `README.md` the new command.

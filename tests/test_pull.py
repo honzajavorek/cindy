@@ -11,10 +11,10 @@ from cindy.pull import (
     Problem,
     Resource,
     ResourceKind,
-    choose_items,
     choose_name,
     count_items,
     describe,
+    find_cutoff,
     find_trashable,
     find_versions,
     format_size,
@@ -22,6 +22,7 @@ from cindy.pull import (
     keep_bursts_whole,
     plan_downloads,
     plan_items,
+    sort_oldest_first,
     temporary_name,
 )
 
@@ -47,36 +48,15 @@ def resource(
     return Resource(index, kind, name, size)
 
 
-def test_choose_items_takes_recent_ones_oldest_first() -> None:
+def test_find_cutoff_is_so_many_days_before_now() -> None:
+    assert find_cutoff(NOW, 30) == datetime(2031, 4, 20, 12, 0, tzinfo=UTC)
+
+
+def test_sort_oldest_first() -> None:
     newest = item(item_id="newest", days_old=1)
     oldest = item(item_id="oldest", days_old=20)
-    old = item(item_id="old", days_old=31)
-    ancient = item(item_id="ancient", days_old=900)
 
-    assert choose_items([newest, old, oldest, ancient], NOW, 30) == (
-        (oldest, newest),
-        2,
-    )
-
-
-def test_choose_items_takes_the_item_exactly_that_old() -> None:
-    exact = item(item_id="exact", days_old=30)
-    older = replace(exact, id="older", taken=exact.taken - timedelta(seconds=1))
-
-    assert choose_items([exact, older], NOW, 30) == ((exact,), 1)
-
-
-def test_choose_items_of_nothing() -> None:
-    assert choose_items([], NOW, 30) == ((), 0)
-
-
-def test_choose_items_takes_the_whole_burst_of_a_recent_shot() -> None:
-    old = item(item_id="old", days_old=31, burst="X")
-    new = item(item_id="new", days_old=29, burst="X")
-    ancient = item(item_id="ancient", days_old=900, burst="Y")
-    single = item(item_id="single", days_old=40)
-
-    assert choose_items([new, single, old, ancient], NOW, 30) == ((old, new), 2)
+    assert sort_oldest_first([newest, oldest]) == (oldest, newest)
 
 
 @pytest.mark.parametrize(

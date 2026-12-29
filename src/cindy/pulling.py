@@ -134,12 +134,10 @@ def trash_pulled(done: Sequence[Pulled], problems: list[str]) -> None:
     """Move downloaded items to Recently Deleted, if it's still safe"""
     if not done:
         return
-    click.echo("Reading Apple Photos again before trashing")
+    click.echo("Checking the downloaded items in Apple Photos before trashing")
     try:
-        library = photos.read_library()
-        ready, kept = keep_bursts_whole(
-            find_ready(done, library.items, problems), library.items
-        )
+        current = photos.look_up(pulled.item.id for pulled in done)
+        ready, kept = keep_bursts_whole(find_ready(done, current, problems), current)
         problems.extend(
             f"Problem with the burst of {describe(shot)}: kept whole in Apple Photos, "
             "not all of its shots are safely downloaded"

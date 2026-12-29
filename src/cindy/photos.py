@@ -29,14 +29,18 @@ class PhotosError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Library:
-    """What's in Apple Photos
+    """What's in Apple Photos since a date
 
-    Audio and items which can't be deleted are left out, only counted.
+    Audio and items which can't be deleted are left out, only counted. So are older
+    items, except for shots of a burst which has a shot since the date. The newest
+    date is of all items but the left out ones.
     """
 
     items: tuple[Item, ...]
     audio: int
     undeletable: int
+    older: int
+    newest: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,16 +85,26 @@ def job_input(jobs: Iterable[Job]) -> str:
 
 
 def parse_list(output: str) -> Library:
-    """Read the items, then the counts of left out ones"""
+    """Read the items, then the counts of the others"""
     lines = output.splitlines()
     if not lines:
         raise PhotosError("Photos printed nothing")
-    left_out = _fields(_line(lines[-1]), frozenset({"audio", "undeletable"}))
+    summary = _fields(
+        _line(lines[-1]), frozenset({"audio", "undeletable", "older", "newest"})
+    )
+    newest = summary["newest"]
     return Library(
         tuple(_item(_line(line)) for line in lines[:-1]),
-        _int(left_out["audio"]),
-        _int(left_out["undeletable"]),
+        _int(summary["audio"]),
+        _int(summary["undeletable"]),
+        _int(summary["older"]),
+        None if newest is None else _date(newest),
     )
+
+
+def parse_items(output: str) -> tuple[Item, ...]:
+    """Read the items which were looked up"""
+    return tuple(_item(_line(line)) for line in output.splitlines())
 
 
 def parse_result(line: str, job: Job) -> Result:
@@ -124,10 +138,10 @@ def parse_trash(output: str) -> bool:
     return status == "done"
 
 
-def read_library() -> Library:
-    """Read all photos and videos which can be deleted"""
+def read_library(since: datetime) -> Library:
+    """Read photos and videos taken since then which can be deleted"""
     result = subprocess.run(  # noqa: S603
-        [*COMMAND, "list"],
+        [*COMMAND, "list", str(since.timestamp())],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
@@ -135,6 +149,11 @@ def read_library() -> Library:
     )
     _check_exit(result.returncode, result.stderr)
     return parse_list(result.stdout)
+
+
+def look_up(ids: Iterable[str]) -> tuple[Item, ...]:
+    """Read those of the items which are there, and all shots of their bursts"""
+    return parse_items(_run_with_ids("lookup", ids))
 
 
 def download(jobs: Iterable[Job]) -> Generator[Result]:
@@ -190,15 +209,19 @@ def download(jobs: Iterable[Job]) -> Generator[Result]:
 
 def trash(ids: Iterable[str]) -> bool:
     """Move the items to Recently Deleted, return False if the user declined"""
+    return parse_trash(_run_with_ids("trash", ids))
+
+
+def _run_with_ids(command: str, ids: Iterable[str]) -> str:
     result = subprocess.run(  # noqa: S603
-        [*COMMAND, "trash"],
+        [*COMMAND, command],
         input="".join(f"{item_id}\n" for item_id in ids),
         capture_output=True,
         check=False,
         encoding="utf-8",
     )
     _check_exit(result.returncode, result.stderr)
-    return parse_trash(result.stdout)
+    return result.stdout
 
 
 def _check_exit(code: int, error: str) -> None:

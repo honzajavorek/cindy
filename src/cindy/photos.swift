@@ -1,9 +1,14 @@
 // Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
 // and exits with an error if anything unexpected happens.
 //
-//   list      {"id", "taken", "changed", "burst" (its ID, or null), "resources":
-//             [{"index", "kind", "name", "size" (or null)}]} of each item, and
-//             last {"audio", "undeletable"}: counts of the items left out
+//   list S    {"id", "taken", "changed", "burst" (its ID, or null), "resources":
+//             [{"index", "kind", "name", "size" (or null)}]} of each item taken
+//             S seconds since 1970 or later, and of all shots of a burst with any
+//             such one. Last {"audio", "undeletable", "older", "newest" (or
+//             null)}: counts of the items left out and of the older ones, and
+//             when the newest of all but the left out ones was taken
+//   lookup    reads IDs, one per line, prints the same as list of each of those
+//             items which are there, and of all shots of their bursts
 //   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
 //             prints {"id", "index", "result": "done" | "failed" | "no space",
 //             "reason" (only if failed)} of each. Stops after "no space".
@@ -117,45 +122,100 @@ func assets<T>(_ result: PHFetchResult<T>) -> [T] {
     return (0..<result.count).map { result.object(at: $0) }
 }
 
-func list() {
-    let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+let dateFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+enum Handling {
+    case pull, audio, undeletable
+}
+
+func handling(_ asset: PHAsset) -> Handling {
+    switch asset.mediaType {
+    case .image, .video:
+        return asset.canPerform(.delete) ? .pull : .undeletable
+    case .audio:
+        return .audio
+    default:
+        fail("unknown media type \(asset.mediaType.rawValue)")
+    }
+}
+
+func dateTaken(_ asset: PHAsset) -> Date {
+    guard let taken = asset.creationDate else {
+        fail("an item without a date")
+    }
+    return taken
+}
+
+// Reading the files of an item is slow, so only do it for the ones needed
+func emitItem(_ asset: PHAsset) {
+    guard let changed = asset.modificationDate else {
+        fail("an item without a date")
+    }
+    let resources = PHAssetResource.assetResources(for: asset).enumerated().map {
+        index, resource -> [String: Any] in
+        [
+            "index": index,
+            "kind": resource.type.rawValue,
+            "name": resource.filename ?? "",
+            "size": resource.dataSize as Any? ?? NSNull(),
+        ]
+    }
+    emit([
+        "id": asset.localIdentifier,
+        "taken": dateFormat.format(dateTaken(asset)),
+        "changed": dateFormat.format(changed),
+        "burst": asset.burstIdentifier as Any? ?? NSNull(),
+        "resources": resources,
+    ])
+}
+
+func list(since: Date) {
     var audio = 0
     var undeletable = 0
+    var older = 0
+    var newest: Date?
+    var found: [(asset: PHAsset, taken: Date)] = []
     for asset in assets(PHAsset.fetchAssets(with: fetchOptions())) {
-        switch asset.mediaType {
-        case .image, .video:
-            break
+        switch handling(asset) {
+        case .pull:
+            let taken = dateTaken(asset)
+            newest = max(newest ?? taken, taken)
+            found.append((asset, taken))
         case .audio:
             audio += 1
-            continue
-        default:
-            fail("unknown media type \(asset.mediaType.rawValue)")
-        }
-        if !asset.canPerform(.delete) {
+        case .undeletable:
             undeletable += 1
-            continue
         }
-        guard let taken = asset.creationDate, let changed = asset.modificationDate else {
-            fail("an item without a date")
-        }
-        let resources = PHAssetResource.assetResources(for: asset).enumerated().map {
-            index, resource -> [String: Any] in
-            [
-                "index": index,
-                "kind": resource.type.rawValue,
-                "name": resource.filename ?? "",
-                "size": resource.dataSize as Any? ?? NSNull(),
-            ]
-        }
-        emit([
-            "id": asset.localIdentifier,
-            "taken": format.format(taken),
-            "changed": format.format(changed),
-            "burst": asset.burstIdentifier as Any? ?? NSNull(),
-            "resources": resources,
-        ])
     }
-    emit(["audio": audio, "undeletable": undeletable])
+    let bursts = Set(found.filter { $0.taken >= since }.compactMap { $0.asset.burstIdentifier })
+    for (asset, taken) in found {
+        if taken >= since || asset.burstIdentifier.map(bursts.contains) == true {
+            emitItem(asset)
+        } else {
+            older += 1
+        }
+    }
+    emit([
+        "audio": audio,
+        "undeletable": undeletable,
+        "older": older,
+        "newest": newest.map { dateFormat.format($0) } as Any? ?? NSNull(),
+    ])
+}
+
+func lookUp() {
+    let found = assets(
+        PHAsset.fetchAssets(withLocalIdentifiers: readLines(), options: fetchOptions()))
+    let shots = Set(found.compactMap { $0.burstIdentifier }).flatMap {
+        assets(PHAsset.fetchAssets(withBurstIdentifier: $0, options: fetchOptions()))
+    }
+    var seen: Set<String> = []
+    for asset in found + shots where seen.insert(asset.localIdentifier).inserted {
+        // Fetching by ID may find hidden items, which stay where they are
+        if handling(asset) == .pull && !asset.isHidden {
+            emitItem(asset)
+        }
+    }
 }
 
 /// One file being downloaded. PhotoKit calls back on its own queue, hence the lock
@@ -372,10 +432,24 @@ func trash() {
     }
 }
 
-let commands = ["list": list, "download": downloadAll, "trash": trash]
-
-guard CommandLine.arguments.count == 2, let command = commands[CommandLine.arguments[1]] else {
-    fail("expected one of: list, download, trash")
+func parseCommand(_ arguments: [String]) -> () -> Void {
+    switch (arguments.first, arguments.dropFirst().first, arguments.count) {
+    case ("list", let since?, 2):
+        guard let seconds = Double(since) else {
+            fail("unreadable date: \(since)")
+        }
+        return { list(since: Date(timeIntervalSince1970: seconds)) }
+    case ("lookup", nil, 1):
+        return lookUp
+    case ("download", nil, 1):
+        return downloadAll
+    case ("trash", nil, 1):
+        return trash
+    default:
+        fail("expected one of: list SECONDS, lookup, download, trash")
+    }
 }
+
+let command = parseCommand(Array(CommandLine.arguments.dropFirst()))
 checkAccess()
 command()
