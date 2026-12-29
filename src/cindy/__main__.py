@@ -172,10 +172,16 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
     help="Pull photos and videos taken in this many last days.",
 )
 @click.option("--dry-run", is_flag=True, help="Only show what would be pulled.")
-def pull(directory: Path, *, days: int, dry_run: bool) -> None:
+@click.option(
+    "--compare-bytes",
+    is_flag=True,
+    help="Download also files which seem to be there, and compare them byte for byte.",
+)
+def pull(directory: Path, *, days: int, dry_run: bool, compare_bytes: bool) -> None:
     """Download photos and videos from Apple Photos to DIRECTORY, then trash them
 
-    Files keep their original bytes and names, nothing is overwritten. Unedited slow
+    Files keep their original bytes and names, nothing is overwritten. A file which is
+    in DIRECTORY with the same name, size and date isn't downloaded again. Unedited slow
     motion videos are exported slowed down, too. Items whose files are all downloaded
     are moved to Recently Deleted, after you confirm it in the dialog of macOS.
     Ctrl+C trashes nothing. Details of each file go to a log in DIRECTORY.
@@ -188,13 +194,22 @@ def pull(directory: Path, *, days: int, dry_run: bool) -> None:
             raise click.ClickException(str(e)) from e
 
     if dry_run:
-        run_pull(directory, days, Journal(), dry_run=True)
+        run_pull(directory, days, Journal(), dry_run=True, compare_bytes=compare_bytes)
     else:
         with open_journal(directory) as journal:
-            run_pull(directory, days, journal, dry_run=False)
+            run_pull(
+                directory, days, journal, dry_run=False, compare_bytes=compare_bytes
+            )
 
 
-def run_pull(directory: Path, days: int, journal: Journal, *, dry_run: bool) -> None:
+def run_pull(
+    directory: Path,
+    days: int,
+    journal: Journal,
+    *,
+    dry_run: bool,
+    compare_bytes: bool,
+) -> None:
     """Read Apple Photos, pull or show what would be pulled, and sum up problems"""
     if journal.path:
         journal.say(f"Details are in {journal.path}")
@@ -222,7 +237,7 @@ def run_pull(directory: Path, days: int, journal: Journal, *, dry_run: bool) -> 
             f"Pulling {count_items(len(plans))} taken in the last {days} days "
             f"into {directory}"
         )
-        pull_items(directory, plans, journal)
+        pull_items(directory, plans, journal, compare_bytes=compare_bytes)
 
     if journal.problems:
         for message in journal.problems:
@@ -231,7 +246,11 @@ def run_pull(directory: Path, days: int, journal: Journal, *, dry_run: bool) -> 
 
 
 def pull_items(
-    directory: Path, plans: Sequence[Sequence[Download]], journal: Journal
+    directory: Path,
+    plans: Sequence[Sequence[Download]],
+    journal: Journal,
+    *,
+    compare_bytes: bool,
 ) -> None:
     """Download the items, then trash those which are safe to"""
     try:
@@ -239,7 +258,7 @@ def pull_items(
     except TrashError as e:
         raise click.ClickException(str(e)) from e
     try:
-        done = download_items(directory, plans, journal)
+        done = download_items(directory, plans, journal, compare_bytes=compare_bytes)
     except photos.PhotosError as e:
         journal.problem(f"Nothing was trashed: {e}")
     else:

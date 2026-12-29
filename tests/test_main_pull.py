@@ -499,7 +499,7 @@ def test_repeated_runs_add_no_copies(
     (target / "img_2.heic").write_text("two")
     os.utime(target / "img_2.heic", (1_000_000, 1_000_000))
 
-    result = library.run(target)
+    result = library.run(target, "--compare-bytes")
 
     assert result.exit_code == 0, result.output
     assert read(target) == {
@@ -510,7 +510,7 @@ def test_repeated_runs_add_no_copies(
     assert (target / "img_2.heic").stat().st_mtime == 1_000_000
     assert sorted(read(trashed).values()) == ["one", "two"]
     assert library.log("trashed_ids") == [["A", "B"]]
-    assert "Downloaded 2 files, 0.0 MB, 2 of them already there" in result.output
+    assert "Downloaded 0 files, 0.0 MB, 2 already there" in result.output
     assert "Already there: IMG_1 (5).HEIC" in read_logs(target)[0]
 
 
@@ -676,15 +676,21 @@ def test_keeps_a_whole_burst(library: Library, target: Path, trouble: str) -> No
     assert "kept whole in Apple Photos" in result.output
 
 
-def add_slow_motion(library: Library, rendering: str = "slowed") -> None:
+def add_slow_motion_of(
+    library: Library, item_id: str, name: str, rendering: str = "slowed"
+) -> None:
     library.add(
-        "A",
-        ("IMG_1.MOV", "fast"),
+        item_id,
+        (name, "fast"),
         ("Adjustments.plist", "recipe"),
         kinds=(2, 7),
         slow_motion=True,
     )
-    library.files["A/rendered"] = rendering
+    library.files[f"{item_id}/rendered"] = rendering
+
+
+def add_slow_motion(library: Library, rendering: str = "slowed") -> None:
+    add_slow_motion_of(library, "A", "IMG_1.MOV", rendering)
 
 
 def test_pulls_slow_motion_with_its_rendering(library: Library, target: Path) -> None:
@@ -743,7 +749,7 @@ def test_repeated_runs_add_no_copies_of_a_rendering(
     library.files["A/rendered"] = "slowed again"
     library.trash = "done"
 
-    result = library.run(target)
+    result = library.run(target, "--compare-bytes")
 
     assert result.exit_code == 0, result.output
     assert read(target) == {"IMG_1.MOV": "fast", "IMG_1 (edited).MOV": "slowed"}
@@ -875,3 +881,103 @@ def test_logs_an_error_of_reading(
     CliRunner().invoke(main, ["pull", str(target)])
 
     assert "System Settings" in read_logs(target)[0]
+
+
+def job_id(job: object) -> object:
+    assert isinstance(job, dict)
+    return job["id"]
+
+
+def pull_without_trashing(library: Library, target: Path) -> int:
+    """Run a pull whose trashing is declined, and return how many files it asked for"""
+    library.trash = "declined"
+    library.run(target)
+    library.trash = "done"
+    return len(library.log("jobs"))
+
+
+def test_does_not_download_what_is_there(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), ("IMG_1.MOV", "live"), days_old=2)
+    add_slow_motion_of(library, "B", "IMG_2.MOV")
+    jobs = pull_without_trashing(library, target)
+    library.add("C", ("IMG_3.HEIC", "three"))
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert [job_id(job) for job in library.log("jobs")[jobs:]] == ["C"]
+    assert "4 files are already there, not downloading them" in result.output
+    assert "Downloading 1 file, " in result.output
+    assert "Downloaded 1 file, " in result.output
+    assert "IMG_" not in result.output
+    assert "Already there: IMG_1.MOV, not downloaded" in "".join(read_logs(target))
+    assert library.log("trashed_ids")[-1] == ["A", "B", "C"]
+    assert len(read(target)) == 5
+
+
+def test_downloads_nothing_if_all_is_there(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    jobs = pull_without_trashing(library, target)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert len(library.log("jobs")) == jobs
+    assert "1 file is already there, not downloading it" in result.output
+    assert "Downloading" not in result.output
+    assert library.log("trashed_ids")[-1] == ["A"]
+
+
+def test_compare_bytes_downloads_again(
+    library: Library, target: Path, trashed: Path
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    jobs = pull_without_trashing(library, target)
+
+    result = library.run(target, "--compare-bytes")
+
+    assert result.exit_code == 0, result.output
+    assert len(library.log("jobs")) == jobs + 1
+    assert "not downloading" not in result.output
+    assert "Downloaded 0 files, 0.0 MB, 1 already there" in result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
+    assert list(read(trashed).values()) == ["one"]
+
+
+def test_one_file_cannot_stand_for_two_items(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_1.HEIC", "two"), days_old=2)
+    # Only B's file is there
+    (target / "IMG_1.HEIC").write_text("two")
+    taken = (NOW - timedelta(days=2)).timestamp()
+    os.utime(target / "IMG_1.HEIC", (taken, taken))
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.HEIC": "two", "IMG_1 (2).HEIC": "one"}
+    assert library.log("trashed_ids") == [["A", "B"]]
+
+
+def test_a_skipped_file_is_not_used_for_another(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    pull_without_trashing(library, target)
+    # The same bytes, taken another day
+    library.add("B", ("IMG_1.HEIC", "one"), days_old=3)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.HEIC": "one", "IMG_1 (2).HEIC": "one"}
+
+
+def test_checks_a_skipped_file_before_trashing(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    pull_without_trashing(library, target)
+    library.delete = [str(target / "IMG_1.HEIC")]
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "IMG_1.HEIC is missing or has a wrong size" in result.output
+    assert len(library.log("trashed_ids")) == 1

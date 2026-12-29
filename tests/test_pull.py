@@ -16,6 +16,7 @@ from cindy.pull import (
     count_items,
     describe,
     find_cutoff,
+    find_present,
     find_trashable,
     find_versions,
     format_duration,
@@ -494,10 +495,12 @@ def test_measure_progress() -> None:
         ]
     )
 
-    assert measure_progress(plans, 0) == Progress(0, 3, 0, 2, 0, 100)
-    assert measure_progress(plans, 1) == Progress(1, 3, 0, 2, 10, 100)
-    assert measure_progress(plans, 2) == Progress(2, 3, 1, 2, 30, 100)
-    assert measure_progress(plans, 3) == Progress(3, 3, 2, 2, 100, 100)
+    assert measure_progress(plans, set()) == Progress(0, 3, 0, 2, 0, 100)
+    assert measure_progress(plans, {0}) == Progress(1, 3, 0, 2, 10, 100)
+    assert measure_progress(plans, {0, 1}) == Progress(2, 3, 1, 2, 30, 100)
+    assert measure_progress(plans, {0, 1, 2}) == Progress(3, 3, 2, 2, 100, 100)
+    # The last one done first, being there already
+    assert measure_progress(plans, {2}, {2}) == Progress(1, 3, 1, 2, 70, 100, 70)
 
 
 def test_format_progress() -> None:
@@ -507,6 +510,14 @@ def test_format_progress() -> None:
         "[#####...............]  25%  250.0 MB of 1.0 GB, 2/3 files, 1/2 items, "
         "about 3 min left"
     )
+
+
+def test_format_progress_estimates_without_the_skipped() -> None:
+    progress = Progress(2, 3, 1, 2, 500, 1000, skipped_bytes=250)
+
+    assert format_progress(progress, 60).endswith("about 2 min left")
+    skipped_only = Progress(1, 3, 1, 2, 250, 1000, skipped_bytes=250)
+    assert format_progress(skipped_only, 60).endswith("1/2 items")
 
 
 def test_format_progress_at_the_start() -> None:
@@ -529,3 +540,69 @@ def test_format_progress_of_nothing() -> None:
 )
 def test_format_duration(seconds: float, text: str) -> None:
     assert format_duration(seconds) == text
+
+
+def plan(*items: Item) -> list[Download]:
+    plans, _ = plan_items(items)
+    return [download for each in plans for download in each]
+
+
+PRESENT = (NOW - timedelta(days=1)).timestamp()
+
+
+@pytest.mark.parametrize(
+    ("name", "size", "modified"),
+    [
+        ("IMG_1234.HEIC", 1000, PRESENT),
+        ("img_1234 (3).heic", 1000, PRESENT + 1.9),
+    ],
+)
+def test_find_present(name: str, size: int, modified: float) -> None:
+    assert find_present(plan(item()), {name: (size, modified)}) == {0: name}
+
+
+@pytest.mark.parametrize(
+    ("name", "size", "modified"),
+    [
+        ("IMG_9999.HEIC", 1000, PRESENT),
+        ("IMG_1234.HEIC", 999, PRESENT),
+        ("IMG_1234.HEIC", 1000, PRESENT + 2),
+        ("IMG_1234.HEIC", 1000, PRESENT - 2),
+    ],
+)
+def test_find_present_not(name: str, size: int, modified: float) -> None:
+    assert find_present(plan(item()), {name: (size, modified)}) == {}
+
+
+def test_find_present_does_not_give_one_file_to_two() -> None:
+    downloads = plan(item(item_id="A"), item(item_id="B"))
+
+    assert find_present(downloads, {"IMG_1234.HEIC": (1000, PRESENT)}) == {}
+    # Nor two of them, as it isn't known which is which
+    files = dict.fromkeys(("IMG_1234.HEIC", "IMG_1234 (2).HEIC"), (1000, PRESENT))
+    assert find_present(downloads, files) == {}
+
+
+def test_find_present_gives_each_its_own() -> None:
+    downloads = plan(item(item_id="A"), item(item_id="B", days_old=2))
+    files = {
+        "IMG_1234.HEIC": (1000, PRESENT - 86400),
+        "IMG_1234 (2).HEIC": (1000, PRESENT),
+    }
+
+    assert find_present(downloads, files) == {
+        0: "IMG_1234 (2).HEIC",
+        1: "IMG_1234.HEIC",
+    }
+
+
+def test_find_present_rendering_of_any_size() -> None:
+    video = item(
+        VIDEO,
+        resource(ResourceKind.ADJUSTMENT_DATA, "Adjustments.plist"),
+        slow_motion=True,
+    )
+    files = {"IMG_2345 (edited).MOV": (5, PRESENT)}
+
+    assert find_present(plan(video), files) == {1: "IMG_2345 (edited).MOV"}
+    assert find_present(plan(video), {"IMG_2345 (edited).MOV": (0, PRESENT)}) == {}

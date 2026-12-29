@@ -2,8 +2,9 @@
 
 import filecmp
 import os
+import stat
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from cindy.pull import (
     count_files,
     count_items,
     describe,
+    find_present,
     find_trashable,
     find_versions,
     format_progress,
@@ -50,63 +52,64 @@ def trash_leftovers(directory: Path, journal: Journal) -> None:
 
 
 def download_items(
-    directory: Path, plans: Sequence[Sequence[Download]], journal: Journal
+    directory: Path,
+    plans: Sequence[Sequence[Download]],
+    journal: Journal,
+    *,
+    compare_bytes: bool,
 ) -> list[Pulled]:
-    """Download all files, and return the items which have all of them in place"""
+    """Download the files, and return the items which have all of them in place
+
+    Files which are there already aren't downloaded, unless their bytes are compared.
+    """
+    downloads = [download for plan in plans for download in plan]
+    present = {} if compare_bytes else find_present(downloads, scan_files(directory))
+    files = use_present(directory, downloads, present, journal)
     pending = [
-        (download, directory / temporary_name(uuid4().hex))
-        for plan in plans
-        for download in plan
+        (number, download, directory / temporary_name(uuid4().hex))
+        for number, download in enumerate(downloads)
+        if number not in present
     ]
-    files: dict[str, list[tuple[Path, int]]] = {}
-    already: list[Path] = []
-    jobs = [make_job(download, temporary) for download, temporary in pending]
+    jobs = [make_job(download, temporary) for _, download, temporary in pending]
+    done = set(present)
+    saved: list[int] = []
+    already = 0
     started = time.monotonic()
 
-    def show_progress(files_done: int) -> None:
-        progress = measure_progress(plans, files_done)
+    def show_progress() -> None:
+        progress = measure_progress(plans, done, present.keys())
         journal.progress(format_progress(progress, time.monotonic() - started))
 
     if jobs:
-        total = measure_progress(plans, 0)
-        journal.say(
-            f"Downloading {count_files(total.files)}, {format_size(total.bytes)}"
-        )
-        show_progress(0)
+        size = sum(download.size for _, download, _ in pending)
+        journal.say(f"Downloading {count_files(len(jobs))}, {format_size(size)}")
+        show_progress()
     try:
         # Closing stops the script, so that it doesn't write anymore
         with closing(photos.download(jobs, warn=journal.warn)) as results:
-            for number, result in enumerate(results):
-                download, temporary = pending[number]
-                name = describe(download.item)
+            # Gives a result of each job, in their order
+            for position, result in enumerate(results):
+                number, download, temporary = pending[position]
                 journal.detail(
                     f"{result.status}: {download.name} ({download.size} bytes) of "
-                    f"{name}, ID {download.item.id}"
+                    f"{describe(download.item)}, ID {download.item.id}"
                 )
-                if result.status == "no space":
-                    journal.problem("Not enough free space, stopped downloading")
-                    continue
-                if result.status == "failed":
-                    journal.problem(f"Problem with {name}: {result.reason}")
-                else:
-                    try:
-                        path, was_there = keep_file(temporary, download)
-                        size = path.stat().st_size
-                    except OSError as e:
-                        journal.problem(f"Problem with {name}: {e}")
+                kept = receive(result, download, temporary, present.values(), journal)
+                if kept:
+                    path, size, was_there = kept
+                    files.setdefault(download.item.id, []).append((path, size))
+                    if was_there:
+                        already += 1
                     else:
-                        files.setdefault(download.item.id, []).append((path, size))
-                        if was_there:
-                            already.append(path)
-                            journal.detail(f"Already there: {path.name}")
-                        else:
-                            journal.detail(f"Downloaded {path.name}")
-                show_progress(number + 1)
+                        saved.append(size)
+                if result.status != "no space":
+                    done.add(number)
+                    show_progress()
     finally:
         journal.end_progress()
-        trash_temporary((temporary for _, temporary in pending), journal)
+        trash_temporary((temporary for _, _, temporary in pending), journal)
     if jobs:
-        report_downloaded(files, len(already), journal)
+        report_downloaded(saved, already, journal)
     return [
         Pulled(plan[0].item, tuple(files[plan[0].item.id]))
         for plan in plans
@@ -114,14 +117,78 @@ def download_items(
     ]
 
 
-def report_downloaded(
-    files: Mapping[str, Sequence[tuple[Path, int]]], already: int, journal: Journal
-) -> None:
-    """Sum up the files which are in place"""
-    sizes = [size for of_item in files.values() for _, size in of_item]
+def use_present(
+    directory: Path,
+    downloads: Sequence[Download],
+    present: Mapping[int, str],
+    journal: Journal,
+) -> dict[str, list[tuple[Path, int]]]:
+    """Count the files which are there for their items, and say how many there are"""
+    files: dict[str, list[tuple[Path, int]]] = {}
+    for number, name in present.items():
+        download = downloads[number]
+        path = directory / name
+        files.setdefault(download.item.id, []).append((path, path.stat().st_size))
+        journal.detail(
+            f"Already there: {name}, not downloaded, of {describe(download.item)}, "
+            f"ID {download.item.id}"
+        )
+    if present:
+        verb, pronoun = ("is", "it") if len(present) == 1 else ("are", "them")
+        journal.say(
+            f"{count_files(len(present))} {verb} already there, "
+            f"not downloading {pronoun}"
+        )
+    return files
+
+
+def receive(
+    result: photos.Result,
+    download: Download,
+    temporary: Path,
+    claimed: Collection[str],
+    journal: Journal,
+) -> tuple[Path, int, bool] | None:
+    """Put the downloaded file in place, or report why it can't be done
+
+    Returns its path, size, and whether it was there already.
+    """
+    name = describe(download.item)
+    if result.status == "no space":
+        journal.problem("Not enough free space, stopped downloading")
+    elif result.status == "failed":
+        journal.problem(f"Problem with {name}: {result.reason}")
+    else:
+        try:
+            path, was_there = keep_file(temporary, download, claimed)
+            size = path.stat().st_size
+        except OSError as e:
+            journal.problem(f"Problem with {name}: {e}")
+        else:
+            journal.detail(
+                f"Already there: {path.name}"
+                if was_there
+                else f"Downloaded {path.name}"
+            )
+            return path, size, was_there
+    return None
+
+
+def scan_files(directory: Path) -> dict[str, tuple[int, float]]:
+    """Get the size and the date of modification of each file, not of links"""
+    files: dict[str, tuple[int, float]] = {}
+    for path in directory.iterdir():
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            files[path.name] = (info.st_size, info.st_mtime)
+    return files
+
+
+def report_downloaded(sizes: Sequence[int], already: int, journal: Journal) -> None:
+    """Sum up the new files, and how many turned out to be there already"""
     summary = f"Downloaded {count_files(len(sizes))}, {format_size(sum(sizes))}"
     if already:
-        summary += f", {already} of them already there"
+        summary += f", {already} already there"
     journal.say(summary)
 
 
@@ -139,11 +206,13 @@ def make_job(download: Download, path: Path) -> photos.Job:
     )
 
 
-def keep_file(temporary: Path, download: Download) -> tuple[Path, bool]:
+def keep_file(
+    temporary: Path, download: Download, claimed: Collection[str]
+) -> tuple[Path, bool]:
     """Give the downloaded file its name, or find the one already there
 
     Also says whether it was already there. That's an identical file, or for a
-    rendering one from an earlier run.
+    rendering one from an earlier run. The claimed names stand for other files.
     """
     size = temporary.stat().st_size
     if download.rendered:
@@ -154,7 +223,7 @@ def keep_file(temporary: Path, download: Download) -> tuple[Path, bool]:
     set_dates(temporary, download.item.taken)
     directory = temporary.parent
     names = [path.name for path in directory.iterdir()]
-    for name in find_versions(download.name, names):
+    for name in find_versions(download.name, set(names) - set(claimed)):
         path = directory / name
         if (
             not path.is_symlink()

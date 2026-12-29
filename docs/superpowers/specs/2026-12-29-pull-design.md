@@ -15,6 +15,7 @@ $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
 
 1. **Choose:** photos and videos taken in the last `--since-days-ago` days, 30 by default. Cindy also says how many older ones it leaves alone, and when the newest one was taken, so that it's visible if the phone hasn't uploaded everything yet.
 2. **Download:** oldest first, straight to the directory, which must exist.
+   - Files which are there already are skipped, see below.
    - Files have the bytes Apple Photos has, nothing is converted.
    - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
    - A burst is a unit: if any of its shots is that recent, all of them are chosen. Their files are named after each shot's own name plus ` (burst)`, e.g. `IMG_1234 (burst).JPG`, or `IMG_1234 (burst) (edited).HEIC`.
@@ -41,11 +42,19 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
 
+## Files which are there already
+
+Downloading a large library again after an interrupted run took as long as the first time. So a file in the directory counts as the one to download, and isn't downloaded, if it has the planned name or a numbered one, the size Apple Photos reports, and was modified when the item was taken, within 2 s for FAT disks. A rendering has no known size, its rule is under Slow motion. Then it counts towards its item as a downloaded one does, and is checked again before trashing.
+
+- One file stands for one file only. If more files to download could be the same one in the directory, e.g. two items of the same name, size and date, it stands for none of them: they're downloaded and compared.
+- A file which was skipped for one isn't used for another, even if the bytes are the same.
+- The content isn't compared, which is the price of the speed. `--compare-bytes` downloads everything and compares byte for byte.
+
 ## What it shows
 
 A line per file was useless with thousands of items.
 
-- While downloading, a progress bar on stderr: share of bytes, files and items done, and the time left, estimated from the rate so far. It moves after each file. It's Cindy's own few lines, not click's, so that messages can be printed above it. Without a terminal there's no bar, only the lines before and after.
+- While downloading, a progress bar on stderr: share of bytes, files and items done, skipped ones included, and the time left, estimated from the rate of the downloaded ones so far. It moves after each file. It's Cindy's own few lines, not click's, so that messages can be printed above it. Without a terminal there's no bar, only the lines before and after.
 - Details of each file go to a log in the directory, `cindy-pull YYYY-MM-DD at HH.MM.SS.log`, numbered if taken, with everything the terminal shows except the bar, and why a run stopped. `--dry-run` writes none. Sorting skips files named like that, merging treats them as any other.
 - Problems are shown as they happen, and again in the end. What the script writes to stderr is passed on verbatim as it comes, also when it succeeds. The script writes to a file, which Cindy reads while waiting for its output, so that no pipe can fill up.
 
@@ -56,7 +65,7 @@ A line per file was useless with thousands of items.
 - The rendering is written to a temporary name like other files, and the export never overwrites.
 - Its size isn't known beforehand. The original's size counts as an estimate for the free space before the export, and for `--dry-run`. While exporting, the script stops if free space gets close to 1 GB, and after 2 minutes without progress of the download from iCloud or of the export.
 - It's done only if the export completed and isn't empty. Before trashing, its size has to be the same as after the download.
-- Exports aren't byte-identical, so a rendering can't be compared with the one of an earlier run. A file with its name, or a numbered one, is used instead if it isn't empty and was modified when the video was taken, within 2 s for FAT disks. Only a complete download gets both the name and the date. The new export then goes to the Trash.
+- Exports aren't byte-identical, so a rendering can't be compared with the one of an earlier run. A file with its name, or a numbered one, is used instead if it isn't empty and was modified when the video was taken, within 2 s for FAT disks. Only a complete download gets both the name and the date. It isn't exported again, unless with `--compare-bytes`, and then the new export goes to the Trash.
 
 ## Disk space
 

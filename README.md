@@ -78,6 +78,7 @@ What to expect:
 ```bash
 $ cindy pull ~/Pictures/foto/unsorted
 $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
+$ cindy pull ~/Pictures/foto/unsorted --compare-bytes
 ```
 
 Downloads photos and videos taken in the last 30 days, or as many as `--since-days-ago` says, to the directory, then moves them to Recently Deleted on all devices. There Apple keeps them for about 30 days. It needs macOS 27 and Apple's command line tools (`xcode-select --install`).
@@ -89,13 +90,14 @@ What to expect:
 -   Files have the bytes and names Apple Photos has, nothing is converted, except for slow motion, see below. Both their dates are set to when the photo was taken.
 -   Edited photos and videos are downloaded in both versions, e.g. `IMG_1234.HEIC` and `IMG_1234 (edited).HEIC`. Live Photos come with their videos. Data which only Apple Photos can use, i.e. the recipe of an edit, is left out.
 -   Unedited slow motion videos have no edited version in Apple Photos, although it plays them slowed down. So Cindy downloads the original, e.g. `IMG_1234.MOV`, and has Apple Photos export the slow motion version as `IMG_1234 (edited).MOV`. That's a new encoding in H.264 at 30 frames per second, with the date and location kept. The item is trashed only if both files are there.
--   Each such export differs, so a later run keeps the `(edited)` file which is already there, if it has the date the video was taken. Its size isn't known beforehand, so `--dry-run` and the check of free space count it as big as the original.
+-   Each such export differs, so a later run keeps the `(edited)` file which is already there, if it has the date the video was taken. It isn't exported again, unless with `--compare-bytes`, and then the new export goes to the Trash. Its size isn't known beforehand, so `--dry-run` and the check of free space count it as big as the original.
 -   A burst is pulled whole: if any of its shots was taken in the last days, all of them are. Their files have ` (burst)` added to their names, e.g. `IMG_1234 (burst).HEIC` or `IMG_1234 (burst) (edited).HEIC`.
 -   A burst is also trashed whole, or not at all: only if every shot of it is downloaded. This is because Apple Photos moves the whole burst to Recently Deleted when its cover shot is trashed. With a burst, let iCloud finish syncing on the phone before you pull, otherwise a shot which hasn't arrived yet may be trashed with the others. Cindy doesn't check or wait for that.
+-   A file which is already in the directory isn't downloaded again: one with the name, or a numbered one, the exact size Apple Photos reports and the date the photo was taken as the date modified. So an interrupted run, e.g. of a large library, goes on where it stopped. The content isn't compared. With `--compare-bytes`, Cindy downloads everything and compares it byte for byte, which is slower and surer. If two items could be the same file, Cindy downloads them both and compares.
 -   While downloading, Cindy shows a progress bar with the number of files and items done, their size, and a rough estimate of the time left. The bar moves after each file, so it stands still during a long video. It's left out if the terminal isn't there, e.g. errors are redirected to a file.
 -   What happens to each file is written to a log in the directory, e.g. `cindy-pull 2026-05-01 at 14.03.05.log`, together with everything the terminal shows. Each run has its own. `--dry-run` writes none. Sorting leaves the logs where they are, merging moves them like other files.
 -   Problems and warnings, including whatever `photos.swift` or macOS print as errors, show up as they happen. Problems are listed again in the end.
--   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If the identical file is already there, Cindy uses it and moves the new download to the Trash, so running it again adds no copies.
+-   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If a downloaded file turns out to be identical to one already there, Cindy uses that one and moves the new download to the Trash, so running it again adds no copies.
 -   Hidden photos, shared albums, audio and items you can't delete stay where they are.
 -   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size.
 -   Before trashing, Cindy says how many items it's about to move, then macOS asks for confirmation. Declining it leaves everything in both places.

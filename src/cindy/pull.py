@@ -1,11 +1,12 @@
 """Decides what to pull from Apple Photos, without touching anything"""
 
 import re
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import IntEnum
-from itertools import accumulate
+from itertools import count
 from math import ceil
 from pathlib import Path
 
@@ -141,6 +142,8 @@ class Progress:
     items: int
     bytes_done: int
     bytes: int
+    # Of the done ones, which didn't need downloading
+    skipped_bytes: int = 0
 
 
 def find_cutoff(now: datetime, days: int) -> datetime:
@@ -338,18 +341,64 @@ def count_files(number: int) -> str:
     return f"{number} file" if number == 1 else f"{number} files"
 
 
-def measure_progress(plans: Sequence[Sequence[Download]], files_done: int) -> Progress:
-    """Say how far the downloading is after so many files, in the order of the plans"""
-    downloads = [download for plan in plans for download in plan]
-    ends = accumulate(len(plan) for plan in plans)
+def measure_progress(
+    plans: Sequence[Sequence[Download]],
+    done: Collection[int],
+    skipped: Collection[int] = (),
+) -> Progress:
+    """Say how far the downloading is
+
+    Done and skipped are numbers of files in the order of the plans, the skipped ones
+    being done, too.
+    """
+    numbers = count()
+    items = [[next(numbers) for _ in plan] for plan in plans]
+    sizes = [download.size for plan in plans for download in plan]
     return Progress(
-        files_done,
-        len(downloads),
-        sum(end <= files_done for end in ends),
+        len(done),
+        len(sizes),
+        sum(all(number in done for number in item) for item in items),
         len(plans),
-        sum(download.size for download in downloads[:files_done]),
-        sum(download.size for download in downloads),
+        sum(sizes[number] for number in done),
+        sum(sizes),
+        sum(sizes[number] for number in skipped),
     )
+
+
+def find_present(
+    downloads: Sequence[Download], files: Mapping[str, tuple[int, float]]
+) -> dict[int, str]:
+    """Find which files to be downloaded are there already, without comparing bytes
+
+    The files are those in the directory, with their sizes and dates of modification.
+    One is a copy if it has the name, or a numbered one, the size and the date the item
+    was taken. A rendering has no known size. Returns the names by numbers of the
+    downloads. A file which more of them could be stands for none, as it isn't known
+    whose it is.
+    """
+    by_size: dict[int, list[str]] = {}
+    for name, (size, _) in files.items():
+        by_size.setdefault(size, []).append(name)
+    matches = [
+        find_versions(
+            download.name,
+            (
+                name
+                for name in (
+                    files if download.rendered else by_size.get(download.size, ())
+                )
+                if is_rendering_of(*files[name], download.item.taken)
+            ),
+        )
+        for download in downloads
+    ]
+    wanted = Counter(name for names in matches for name in names)
+    present: dict[int, str] = {}
+    for number, names in enumerate(matches):
+        only = [name for name in names if wanted[name] == 1]
+        if only:
+            present[number] = only[0]
+    return present
 
 
 def format_progress(progress: Progress, elapsed: float) -> str:
@@ -362,8 +411,9 @@ def format_progress(progress: Progress, elapsed: float) -> str:
         f"{progress.files_done}/{progress.files} files, "
         f"{progress.items_done}/{progress.items} items"
     )
-    if 0 < progress.bytes_done < progress.bytes:
-        left = elapsed * (progress.bytes - progress.bytes_done) / progress.bytes_done
+    downloaded = progress.bytes_done - progress.skipped_bytes
+    if downloaded and progress.bytes_done < progress.bytes:
+        left = elapsed * (progress.bytes - progress.bytes_done) / downloaded
         line += f", about {format_duration(left)} left"
     return line
 
