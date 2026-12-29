@@ -47,11 +47,13 @@ A large old library is best pulled to an external drive, raising `--since-days-a
 Tried on macOS 27.3 with a real library, only reading from it:
 
 - PhotoKit downloads originals which are only in iCloud. Out of 12 photos, all had the expected size, and the 3 checked had the date with the time zone, camera and location inside.
+- What PhotoKit gives is what AirDrop sends: 14 photos and 2 videos were identical byte for byte. Two more videos didn't finish within the 15 s the test allowed.
+- AirDrop sets both dates of the file to when the photo was taken, too. It also adds extended attributes, i.e. `com.apple.quarantine` and internal ones of Apple Photos (`com.apple.assetsd.*`). Cindy doesn't add them.
 - The size and the name of each file are known before downloading. The size needs macOS 27.
 - Access to Photos belongs to the app where the terminal runs, e.g. Ghostty or Herdr Core. It's off until the user allows it in System Settings → Privacy & Security → Photos. Cindy has to say so if it's refused.
 - Previews (`PHImageManager`) come back empty in a command line program, so Cindy doesn't use them.
 
-Not tried yet: moving items to Recently Deleted from a command line program, videos, and edited photos.
+Not tried yet: moving items to Recently Deleted from a command line program, large videos, and edited photos.
 
 ## Not now
 
