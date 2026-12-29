@@ -50,7 +50,7 @@ What to expect:
 
 Cindy never deletes or overwrites anything. If it needs to get rid of a file, it moves it to the Trash.
 
-Sorting and merging are all or nothing. If anything fails, or you press Ctrl+C or close the terminal, Cindy moves everything back.
+Sorting and merging are all or nothing (pulling is, for each item). If anything fails, or you press Ctrl+C or close the terminal, Cindy moves everything back.
 It only renames files, so this takes no extra space on the disk. Empty directories it has created go to the Trash.
 If Cindy can't even do that, e.g. because of a power cut, no file is lost. Run the same command again to finish.
 
@@ -72,7 +72,31 @@ What to expect:
 -   Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
 -   The rules about `foto` and `--force` apply to both directories.
 
-To sort a directory called `merge` or `sort`, use `cindy ./merge`.
+### Pulling from Apple Photos
+
+```bash
+$ cindy pull ~/Pictures/foto/unsorted
+$ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
+```
+
+Downloads photos and videos taken in the last 30 days, or as many as `--since-days-ago` says, to the directory, then moves them to Recently Deleted on all devices. There Apple keeps them for about 30 days. It needs macOS 27 and Apple's command line tools (`xcode-select --install`).
+What to expect:
+
+-   Access to Photos belongs to the app where the terminal runs, e.g. Terminal or Ghostty. Allow it in System Settings > Privacy & Security > Photos.
+-   Cindy says how many older items it leaves alone, and when the newest item was taken, so that you can see if the phone hasn't uploaded everything yet. `--dry-run` also says how many items it would pull, their size and dates, and changes nothing.
+-   Listing a large library takes minutes, and Cindy does it twice, the second time before trashing.
+-   Files have the bytes and names Apple Photos has, nothing is converted. Both their dates are set to when the photo was taken.
+-   Edited photos and videos are downloaded in both versions, e.g. `IMG_1234.HEIC` and `IMG_1234 (edited).HEIC`. Live Photos come with their videos. Data which only Apple Photos can use, i.e. the recipe of an edit, is left out.
+-   Nothing is overwritten. If the name is taken by a different file, the new one gets a number, e.g. `IMG_1234 (2).HEIC`. If the identical file is already there, Cindy uses it and moves the new download to the Trash, so running it again adds no copies.
+-   Hidden photos, shared albums, audio and items you can't delete stay where they are.
+-   Each item is all or nothing: it's trashed only if all its files are downloaded, unchanged in Apple Photos, and still in the directory with the right size. Problems are listed in the end.
+-   Before trashing, Cindy asks for Touch ID, then macOS asks for confirmation. Declining either one leaves everything in both places.
+-   Ctrl+C trashes nothing. Complete files stay, incomplete ones go to the Trash. If Cindy crashes or you close the terminal, the next run cleans them up.
+-   The rule about `foto` doesn't apply and there's no `--force`, because pulling only adds files.
+
+Cindy never lets free space drop to 1 GB, neither on the disk with the directory, nor on the one with the Photos library. When there's not enough, it stops downloading and offers to trash what's done. So a large old library is best pulled to an external drive, raising `--since-days-ago` step by step, so that each round ends with trashing. The photos stay in Recently Deleted for about 30 days, which leaves time to compare them with other copies.
+
+To sort a directory called `merge`, `pull` or `sort`, use `cindy ./merge`.
 
 ## Development
 

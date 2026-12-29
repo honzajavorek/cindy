@@ -12,8 +12,15 @@ from cindy.pull import (
     ResourceKind,
     choose_items,
     choose_name,
+    count_items,
+    describe,
     find_trashable,
+    find_versions,
+    format_size,
+    is_temporary_name,
     plan_downloads,
+    plan_items,
+    temporary_name,
 )
 
 NOW = datetime(2031, 5, 20, 12, 0, tzinfo=UTC)
@@ -238,3 +245,91 @@ def test_find_trashable_leaves_out_changed_and_missing_items(
     current = replace(done, **changes)  # type: ignore[arg-type]
 
     assert find_trashable([done], [current]) == ()
+
+
+def test_temporary_name_is_recognized() -> None:
+    name = temporary_name("0123456789abcdef0123456789abcdef")
+
+    assert name == ".cindy-pull-0123456789abcdef0123456789abcdef.part"
+    assert is_temporary_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "IMG_1234.HEIC",
+        ".cindy-pull-.part",
+        ".cindy-pull-0123.part",
+        ".cindy-pull-0123456789abcdef0123456789abcdef.part.jpg",
+        "._.cindy-pull-0123456789abcdef0123456789abcdef.part",
+        "cindy-pull-0123456789abcdef0123456789abcdef.part",
+        ".cindy-pull-0123456789ABCDEF0123456789ABCDEF.part",
+    ],
+)
+def test_other_names_are_not_temporary(name: str) -> None:
+    assert not is_temporary_name(name)
+
+
+def test_find_versions_returns_the_name_and_its_numbered_ones() -> None:
+    nfd = unicodedata.normalize("NFD", "Ž (12).JPG")
+    taken = [
+        "ž.jpg",
+        nfd,
+        "ž (2).jpg",
+        "ž (x).jpg",
+        "ž (2).heic",
+        "ž2.jpg",
+        "._ž.jpg",
+    ]
+
+    assert find_versions("ž.jpg", taken) == ("ž.jpg", nfd, "ž (2).jpg")
+
+
+def test_find_versions_takes_the_name_literally() -> None:
+    taken = ["a.b (2).jpg", "axb (2).jpg"]
+
+    assert find_versions("a.b.jpg", taken) == ("a.b (2).jpg",)
+
+
+def test_describe_item_by_its_photo_and_date() -> None:
+    edited = resource(ResourceKind.ADJUSTMENT_DATA, "Adjustments.plist", index=0)
+    photo = item(edited, PHOTO)
+    taken = f"{photo.taken.astimezone():%Y-%m-%d %H:%M}"
+
+    assert describe(photo) == f"IMG_1234.HEIC from {taken}"
+
+
+def test_describe_item_without_photo_by_its_id() -> None:
+    nothing = replace(item(), resources=())
+
+    assert describe(nothing).startswith("A1 from ")
+
+
+@pytest.mark.parametrize(
+    ("number", "expected"), [(0, "0 items"), (1, "1 item"), (2, "2 items")]
+)
+def test_count_items(number: int, expected: str) -> None:
+    assert count_items(number) == expected
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (0, "0.0 MB"),
+        (1_250_000, "1.2 MB"),
+        (999_900_000, "999.9 MB"),
+        (1_500_000_000, "1.5 GB"),
+    ],
+)
+def test_format_size(size: int, expected: str) -> None:
+    assert format_size(size) == expected
+
+
+def test_plan_items_separates_problems() -> None:
+    good = item(item_id="good")
+    bad = item(resource(ResourceKind.PHOTO_PROXY), PHOTO, item_id="bad")
+
+    assert plan_items([bad, good]) == (
+        ((Download(good, PHOTO, PHOTO.name),),),
+        (Problem(bad, "unknown kind of file 19"),),
+    )

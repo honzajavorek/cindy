@@ -1,0 +1,569 @@
+"""Runs whole pulls on temporary directories, with made-up Apple Photos and Trash"""
+
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner, Result
+
+from cindy import photos, touchid, trash
+from cindy.__main__ import main
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+# Stands in for photos.swift. What it does is described by library.json next to it
+FAKE = r"""
+import json, os, signal, sys, time
+from pathlib import Path
+
+root = Path(sys.argv[1])
+command = sys.argv[2]
+state = json.loads((root / "library.json").read_text())
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+def log(name, value):
+    with (root / name).open("a") as file:
+        file.write(json.dumps(value) + "\n")
+
+if command == "list":
+    log("lists", None)
+    again = len((root / "lists").read_text().splitlines()) > 1
+    if again and state["list_fails"]:
+        sys.exit("can't list")
+    if again:
+        for path in state["delete"]:
+            os.remove(path)
+        for path, content in state["overwrite"].items():
+            Path(path).write_text(content)
+    emit({"disk": "/"})
+    for item in state["items_later" if again else "items"]:
+        emit(item)
+    emit(state["left_out"])
+elif command == "download":
+    for line in sys.stdin.read().splitlines():
+        job = json.loads(line)
+        log("jobs", job)
+        key = f"{job['id']}/{job['index']}"
+        action = state["actions"].get(key, "done")
+        content = state["files"][key].encode()
+        with open(job["path"], "xb") as file:
+            file.write(content if action == "done" else content[:1])
+        answer = {"id": job["id"], "index": job["index"], "result": action}
+        if action == "interrupt":
+            # Once the earlier files have their names
+            while len(list(Path(job["path"]).parent.glob(".cindy-pull-*"))) > 1:
+                time.sleep(0.01)
+            os.kill(os.getppid(), signal.SIGINT)
+            time.sleep(10)
+            sys.exit(1)
+        if action == "crash":
+            sys.exit("the script crashed")
+        if action == "vanish":
+            os.remove(job["path"])
+            answer["result"] = "done"
+        if action == "short":
+            answer["result"] = "done"
+        if action == "failed":
+            answer["reason"] = "the network is down"
+        emit(answer)
+        if action == "no space":
+            break
+elif command == "trash":
+    log("trashed_ids", sys.stdin.read().splitlines())
+    if state["trash"] == "crash":
+        sys.exit("can't trash")
+    emit({"result": state["trash"]})
+"""
+
+
+class Library:
+    """The made-up Apple Photos, and what happens in it"""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.items: list[dict[str, object]] = []
+        self.items_later: list[dict[str, object]] | None = None
+        self.files: dict[str, str] = {}
+        self.actions: dict[str, str] = {}
+        self.delete: list[str] = []
+        self.overwrite: dict[str, str] = {}
+        self.left_out = {"audio": 0, "undeletable": 0}
+        self.trash = "done"
+        self.list_fails = False
+
+    def add(
+        self,
+        item_id: str,
+        *files: tuple[str, str],
+        days_old: float = 1,
+        kinds: tuple[int, ...] = (1, 9),
+    ) -> None:
+        resources = []
+        for index, (name, content) in enumerate(files):
+            self.files[f"{item_id}/{index}"] = content
+            resources.append(
+                {
+                    "index": index,
+                    "kind": kinds[index],
+                    "name": name,
+                    "size": len(content.encode()),
+                }
+            )
+        taken = (NOW - timedelta(days=days_old)).isoformat()
+        self.items.append(
+            {"id": item_id, "taken": taken, "changed": taken, "resources": resources}
+        )
+
+    def run(self, *args: str | Path) -> Result:
+        later = self.items if self.items_later is None else self.items_later
+        state = vars(self) | {"items_later": later, "root": None}
+        (self.root / "library.json").write_text(json.dumps(state))
+        return CliRunner().invoke(main, ["pull", *map(str, args)])
+
+    def log(self, name: str) -> list[object]:
+        path = self.root / name
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture
+def library(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Library:
+    root = tmp_path_factory.mktemp("library")
+    (root / "fake.py").write_text(FAKE)
+    command = (sys.executable, str(root / "fake.py"), str(root))
+    monkeypatch.setattr(photos, "COMMAND", command)
+    return Library(root)
+
+
+@pytest.fixture
+def prompts(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Confirm with Touch ID, and save what was asked for"""
+    path = tmp_path_factory.mktemp("touchid") / "prompts"
+    script = 'echo "$1" >> "$0"; echo confirmed'
+    monkeypatch.setattr(touchid, "COMMAND", ("sh", "-c", script, str(path)))
+    return path
+
+
+@pytest.fixture
+def target(tmp_path: Path) -> Path:
+    path = tmp_path.resolve() / "unsorted"
+    path.mkdir()
+    return path
+
+
+def read(directory: Path) -> dict[str, str]:
+    return {path.name: path.read_text() for path in directory.iterdir()}
+
+
+def decline(monkeypatch: pytest.MonkeyPatch) -> None:
+    command = ("sh", "-c", "echo 'Canceled by user' >&2; exit 1")
+    monkeypatch.setattr(touchid, "COMMAND", command)
+
+
+def test_pulls_and_trashes(library: Library, target: Path, prompts: Path) -> None:
+    library.add("B", ("IMG_2.HEIC", "two"), ("IMG_2.MOV", "live"), days_old=2)
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {
+        "IMG_1.HEIC": "one",
+        "IMG_2.HEIC": "two",
+        "IMG_2.MOV": "live",
+    }
+    info = (target / "IMG_1.HEIC").stat()
+    taken = (NOW - timedelta(days=3)).timestamp()
+    assert (info.st_birthtime, info.st_mtime) == (taken, taken)
+    assert library.log("trashed_ids") == [["A", "B"]]
+    assert prompts.read_text() == ("move 2 items to Recently Deleted in Apple Photos\n")
+    assert "Moved 2 items to Recently Deleted" in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_reports_older_and_left_out_ones(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=40)
+    library.add("B", ("IMG_2.HEIC", "two"), days_old=50)
+    library.left_out = {"audio": 2, "undeletable": 3}
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    newest = (NOW - timedelta(days=40)).astimezone()
+    assert f"The newest item was taken on {newest:%Y-%m-%d %H:%M}" in result.output
+    assert "Leaving 2 older items alone" in result.output
+    assert "Leaving out 2 audio items" in result.output
+    assert "Leaving out 3 items which can't be deleted" in result.output
+    assert read(target) == {}
+    assert library.log("trashed_ids") == []
+
+
+def test_says_nothing_about_an_empty_library(library: Library, target: Path) -> None:
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert "newest" not in result.output
+    assert "Leaving" not in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_since_days_ago(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=40)
+
+    result = library.run(target, "--since-days-ago=41")
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "1.5", "x"])
+def test_rejects_wrong_number_of_days(
+    library: Library, target: Path, days: str
+) -> None:
+    result = library.run(target, f"--since-days-ago={days}")
+
+    assert result.exit_code == 2
+    assert library.log("lists") == []
+
+
+def test_rejects_missing_and_unwritable_directory(
+    library: Library, target: Path
+) -> None:
+    missing = library.run(target / "missing")
+    target.chmod(0o500)
+    try:
+        unwritable = library.run(target)
+    finally:
+        target.chmod(0o700)
+
+    assert (missing.exit_code, unwritable.exit_code) == (2, 2)
+    assert library.log("lists") == []
+
+
+def test_dry_run_changes_nothing(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "x" * 1_000_000), days_old=3)
+    library.add("B", ("IMG_2.HEIC", "x" * 500_000), days_old=1)
+    leftover = target / f".cindy-pull-{'0' * 32}.part"
+    leftover.write_text("half")
+
+    result = library.run(target, "--dry-run")
+
+    assert result.exit_code == 0, result.output
+    first = (NOW - timedelta(days=3)).astimezone()
+    last = (NOW - timedelta(days=1)).astimezone()
+    assert (
+        f"Would pull 2 items, 1.5 MB, taken from {first:%Y-%m-%d} "
+        f"to {last:%Y-%m-%d}" in result.output
+    )
+    assert read(target) == {leftover.name: "half"}
+    assert library.log("jobs") == []
+    assert len(library.log("lists")) == 1
+
+
+def test_dry_run_of_nothing_with_a_problem(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), kinds=(19,))
+
+    result = library.run(target, "--dry-run")
+
+    assert result.exit_code == 1
+    assert "Would pull 0 items\n" in result.output
+    assert "Problem with A from " in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_an_item_with_a_problem_stays(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), ("x.bin", "?"), kinds=(1, 19))
+    library.add("B", ("IMG_2.HEIC", "two"))
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "unknown kind of file 19" in result.output
+    assert read(target) == {"IMG_2.HEIC": "two"}
+    assert library.log("trashed_ids") == [["B"]]
+
+
+@pytest.mark.parametrize(
+    ("action", "reason"),
+    [
+        ("failed", "the network is down"),
+        ("short", "got 1 of 4 bytes"),
+        ("vanish", "No such file"),
+    ],
+)
+@pytest.mark.usefixtures("prompts")
+def test_goes_on_after_a_failed_file(
+    library: Library, target: Path, trashed: Path, action: str, reason: str
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), ("IMG_1.MOV", "live"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.actions["A/1"] = action
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Problem with IMG_1.HEIC from " in result.output
+    assert reason in result.output
+    assert read(target) == {"IMG_1.HEIC": "one", "IMG_2.HEIC": "two"}
+    assert library.log("trashed_ids") == [["B"]]
+    # Vanished ones are gone, others are in the Trash
+    assert len(list(trashed.iterdir())) == (action != "vanish")
+
+
+def test_stops_after_no_space_and_offers_to_trash(
+    library: Library, target: Path, trashed: Path, prompts: Path
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
+    library.add("B", ("IMG_2.HEIC", "two"), ("IMG_2.MOV", "live"), days_old=2)
+    library.add("C", ("IMG_3.HEIC", "three"))
+    library.actions["B/1"] = "no space"
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Not enough free space" in result.output
+    assert read(target) == {"IMG_1.HEIC": "one", "IMG_2.HEIC": "two"}
+    assert read(trashed).popitem()[1] == "l"
+    assert library.log("trashed_ids") == [["A"]]
+    assert "move 1 item to" in prompts.read_text()
+
+
+def test_interrupted(library: Library, target: Path, trashed: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.actions["B/0"] = "interrupt"
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Aborted" in result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
+    assert list(read(trashed).values()) == ["t"]
+    assert library.log("trashed_ids") == []
+
+
+def test_script_crashes(library: Library, target: Path, trashed: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.actions["B/0"] = "crash"
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "the script crashed" in result.output
+    assert "Nothing was trashed" in result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
+    assert list(read(trashed).values()) == ["t"]
+    assert library.log("trashed_ids") == []
+
+
+def test_trashes_leftovers_of_a_crash(
+    library: Library, target: Path, trashed: Path
+) -> None:
+    leftover = target / f".cindy-pull-{'0' * 32}.part"
+    leftover.write_text("half")
+    (target / ".cindy-pull-mine.part").write_text("mine")
+    (target / f".cindy-pull-{'1' * 32}.part").mkdir()
+    (target / f".cindy-pull-{'2' * 32}.part").symlink_to(".cindy-pull-mine.part")
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(trashed) == {leftover.name: "half"}
+    assert len(list(target.iterdir())) == 3
+
+
+def test_stops_if_leftovers_cannot_be_trashed(
+    library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    (target / f".cindy-pull-{'0' * 32}.part").write_text("half")
+    monkeypatch.setattr(trash, "COMMAND", ("false",))
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Could not move" in result.output
+    assert library.log("jobs") == []
+
+
+@pytest.mark.usefixtures("prompts")
+def test_reports_an_incomplete_file_which_cannot_be_trashed(
+    library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.actions["A/0"] = "failed"
+    monkeypatch.setattr(trash, "COMMAND", ("false",))
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "the network is down" in result.output
+    assert "Could not move" in result.output
+
+
+def test_needs_the_trash(
+    library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trash, "COMMAND", ("/nowhere/trash",))
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert library.log("lists") == []
+
+
+def test_cannot_read_the_library(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = ("sh", "-c", """echo '{"result": "refused"}'""")
+    monkeypatch.setattr(photos, "COMMAND", command)
+
+    result = CliRunner().invoke(main, ["pull", str(target)])
+
+    assert result.exit_code == 1
+    assert "System Settings" in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_repeated_runs_add_no_copies(
+    library: Library, target: Path, trashed: Path
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    # Identical under a numbered name, with a gap before it
+    (target / "IMG_1.HEIC").write_text("other")
+    (target / "IMG_1 (5).HEIC").write_text("one")
+    (target / "img_2.heic").write_text("two")
+    os.utime(target / "img_2.heic", (1_000_000, 1_000_000))
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {
+        "IMG_1.HEIC": "other",
+        "IMG_1 (5).HEIC": "one",
+        "img_2.heic": "two",
+    }
+    assert (target / "img_2.heic").stat().st_mtime == 1_000_000
+    assert sorted(read(trashed).values()) == ["one", "two"]
+    assert library.log("trashed_ids") == [["A", "B"]]
+    assert "Already there: IMG_1 (5).HEIC" in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_two_photos_of_the_same_name(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=3)
+    library.add("B", ("IMG_1.HEIC", "two"), days_old=2)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.HEIC": "one", "IMG_1 (2).HEIC": "two"}
+    assert library.log("trashed_ids") == [["A", "B"]]
+
+
+@pytest.mark.usefixtures("prompts")
+def test_does_not_use_a_link_as_the_file(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    elsewhere = target.parent / "elsewhere"
+    elsewhere.write_text("one")
+    (target / "IMG_1.HEIC").symlink_to(elsewhere)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert not (target / "IMG_1 (2).HEIC").is_symlink()
+    assert (target / "IMG_1 (2).HEIC").read_text() == "one"
+
+
+def test_declined_touch_id(
+    library: Library, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    decline(monkeypatch)
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "not confirmed with Touch ID: Canceled by user" in result.output
+    assert read(target) == {"IMG_1.HEIC": "one"}
+    assert library.log("trashed_ids") == []
+
+
+@pytest.mark.usefixtures("prompts")
+def test_declined_in_macos(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.trash = "declined"
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Nothing was trashed, you declined it in macOS" in result.output
+    assert "Moved" not in result.output
+
+
+@pytest.mark.usefixtures("prompts")
+def test_trashing_fails(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.trash = "crash"
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "can't trash" in result.output
+
+
+def test_cannot_read_the_library_again(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"))
+    library.list_fails = True
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "Nothing was trashed: can't list" in result.output
+    assert library.log("trashed_ids") == []
+
+
+def test_an_item_changed_meanwhile(
+    library: Library, target: Path, prompts: Path
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), days_old=2)
+    library.add("B", ("IMG_2.HEIC", "two"))
+    library.items_later = [
+        library.items[0] | {"changed": NOW.isoformat()},
+        library.items[1],
+    ]
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "changed or gone in Apple Photos" in result.output
+    assert library.log("trashed_ids") == [["B"]]
+    assert "move 1 item to" in prompts.read_text()
+
+
+@pytest.mark.parametrize("change", ["delete", "overwrite"])
+def test_a_file_changed_before_trashing(
+    library: Library, target: Path, prompts: Path, change: str
+) -> None:
+    library.add("A", ("IMG_1.HEIC", "one"), ("IMG_1.MOV", "live"))
+    if change == "delete":
+        library.delete = [str(target / "IMG_1.MOV")]
+    else:
+        library.overwrite = {str(target / "IMG_1.MOV"): "longer than before"}
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "IMG_1.MOV is missing or has a wrong size" in result.output
+    assert library.log("trashed_ids") == []
+    assert not prompts.exists()

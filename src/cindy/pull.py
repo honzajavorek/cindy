@@ -1,12 +1,13 @@
 """Decides what to pull from Apple Photos, without touching anything"""
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
 
-from cindy.merge import is_free, number_path
+from cindy.merge import is_free, name_key, number_path
 
 
 class ResourceKind(IntEnum):
@@ -56,6 +57,10 @@ LEFT_OUT = frozenset(
         ResourceKind.ADJUSTMENT_BASE_VIDEO,
     }
 )
+
+
+# Of files being downloaded, exactly as temporary_name() makes them
+TEMPORARY_NAME = re.compile(r"\.cindy-pull-[0-9a-f]{32}\.part")
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +132,21 @@ def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:
     return tuple(downloads)
 
 
+def plan_items(
+    items: Iterable[Item],
+) -> tuple[tuple[tuple[Download, ...], ...], tuple[Problem, ...]]:
+    """Plan downloads of each item, and separately list the ones which can't be done"""
+    plans: list[tuple[Download, ...]] = []
+    problems: list[Problem] = []
+    for item in items:
+        planned = plan_downloads(item)
+        if isinstance(planned, Problem):
+            problems.append(planned)
+        else:
+            plans.append(planned)
+    return tuple(plans), tuple(problems)
+
+
 def name_file(item: Item, resource: Resource) -> str | Problem:
     """Get the name to save the file under, or explain why it can't be saved"""
     if resource.kind not in ORIGINALS and resource.kind not in EDITED:
@@ -171,3 +191,47 @@ def find_trashable(done: Iterable[Item], current: Iterable[Item]) -> tuple[Item,
         and now[item.id].changed == item.changed
         and now[item.id].resources == item.resources
     )
+
+
+def temporary_name(token: str) -> str:
+    """Name a file which is being downloaded, the token being 32 hex digits"""
+    return f".cindy-pull-{token}.part"
+
+
+def is_temporary_name(name: str) -> bool:
+    """Tell whether the file is an incomplete or unused download"""
+    return TEMPORARY_NAME.fullmatch(name) is not None
+
+
+def find_versions(name: str, taken: Iterable[str]) -> tuple[str, ...]:
+    """Find taken names which are the name, or a numbered one as choose_name() makes"""
+    path = Path(name)
+    stem, suffix = (re.escape(name_key(part)) for part in (path.stem, path.suffix))
+    numbered = re.compile(rf"{stem} \(\d+\){suffix}")
+    return tuple(
+        other
+        for other in taken
+        if name_key(other) == name_key(name) or numbered.fullmatch(name_key(other))
+    )
+
+
+def describe(item: Item) -> str:
+    """Tell the user which item it is, by the name of its photo or video"""
+    names = (
+        resource.name
+        for resource in item.resources
+        if resource.kind in {ResourceKind.PHOTO, ResourceKind.VIDEO}
+    )
+    return f"{next(names, item.id)} from {item.taken.astimezone():%Y-%m-%d %H:%M}"
+
+
+def count_items(number: int) -> str:
+    """Say how many items there are"""
+    return f"{number} item" if number == 1 else f"{number} items"
+
+
+def format_size(size: int) -> str:
+    """Show the size as Finder does, in units of 1000"""
+    if size < 10**9:
+        return f"{size / 10**6:.1f} MB"
+    return f"{size / 10**9:.1f} GB"
