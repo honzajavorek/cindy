@@ -68,7 +68,7 @@ elif command == "download":
     for line in sys.stdin.read().splitlines():
         job = json.loads(line)
         log("jobs", job)
-        key = f"{job['id']}/{job['index']}"
+        key = f"{job['id']}/{'rendered' if job['rendered'] else job['index']}"
         action = state["actions"].get(key, "done")
         content = state["files"][key].encode()
         with open(job["path"], "xb") as file:
@@ -123,6 +123,7 @@ class Library:
         days_old: float = 1,
         kinds: tuple[int, ...] = (1, 9),
         burst: str | None = None,
+        slow_motion: bool = False,
     ) -> None:
         resources = []
         for index, (name, content) in enumerate(files):
@@ -142,6 +143,7 @@ class Library:
                 "taken": taken,
                 "changed": taken,
                 "burst": burst,
+                "slow_motion": slow_motion,
                 "resources": resources,
             }
         )
@@ -652,3 +654,98 @@ def test_keeps_a_whole_burst(library: Library, target: Path, trouble: str) -> No
     assert library.log("trashed_ids") == [["C"]]
     assert result.output.count("Problem with the burst of IMG_") == 1
     assert "kept whole in Apple Photos" in result.output
+
+
+def add_slow_motion(library: Library, rendering: str = "slowed") -> None:
+    library.add(
+        "A",
+        ("IMG_1.MOV", "fast"),
+        ("Adjustments.plist", "recipe"),
+        kinds=(2, 7),
+        slow_motion=True,
+    )
+    library.files["A/rendered"] = rendering
+
+
+def test_pulls_slow_motion_with_its_rendering(library: Library, target: Path) -> None:
+    add_slow_motion(library)
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.MOV": "fast", "IMG_1 (edited).MOV": "slowed"}
+    taken = (NOW - timedelta(days=1)).timestamp()
+    assert (target / "IMG_1 (edited).MOV").stat().st_mtime == taken
+    assert library.log("trashed_ids") == [["A"]]
+
+
+@pytest.mark.parametrize(
+    ("action", "rendering", "reason"),
+    [
+        ("failed", "slowed", "the network is down"),
+        ("done", "", "the export is empty"),
+    ],
+)
+def test_keeps_slow_motion_without_its_rendering(
+    library: Library, target: Path, action: str, rendering: str, reason: str
+) -> None:
+    add_slow_motion(library, rendering)
+    library.actions["A/rendered"] = action
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert reason in result.output
+    assert read(target) == {"IMG_1.MOV": "fast"}
+    assert library.log("trashed_ids") == []
+
+
+def test_keeps_slow_motion_with_a_changed_rendering(
+    library: Library, target: Path
+) -> None:
+    add_slow_motion(library)
+    library.overwrite = {str(target / "IMG_1 (edited).MOV"): "cut"}
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert "IMG_1 (edited).MOV is missing or has a wrong size" in result.output
+    assert library.log("trashed_ids") == []
+
+
+def test_repeated_runs_add_no_copies_of_a_rendering(
+    library: Library, target: Path, trashed: Path
+) -> None:
+    add_slow_motion(library)
+    library.trash = "declined"
+    library.run(target)
+    # The next export isn't identical
+    library.files["A/rendered"] = "slowed again"
+    library.trash = "done"
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert read(target) == {"IMG_1.MOV": "fast", "IMG_1 (edited).MOV": "slowed"}
+    assert "Already there: IMG_1 (edited).MOV" in result.output
+    assert "slowed again" in read(trashed).values()
+    assert library.log("trashed_ids") == [["A"], ["A"]]
+
+
+@pytest.mark.parametrize("content", ["other", ""])
+def test_does_not_take_another_file_for_the_rendering(
+    library: Library, target: Path, content: str
+) -> None:
+    add_slow_motion(library)
+    # Another date, unless it's empty
+    other = target / "IMG_1 (edited).MOV"
+    other.write_text(content)
+    if not content:
+        taken = (NOW - timedelta(days=1)).timestamp()
+        os.utime(other, (taken, taken))
+
+    result = library.run(target)
+
+    assert result.exit_code == 0, result.output
+    assert (target / "IMG_1 (edited) (2).MOV").read_text() == "slowed"
+    assert other.read_text() == content

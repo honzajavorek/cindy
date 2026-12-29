@@ -1,22 +1,24 @@
 // Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
 // and exits with an error if anything unexpected happens.
 //
-//   list S    {"id", "taken", "changed", "burst" (its ID, or null), "resources":
-//             [{"index", "kind", "name", "size" (or null)}]} of each item taken
-//             S seconds since 1970 or later, and of all shots of a burst with any
-//             such one. Last {"audio", "undeletable", "older", "newest" (or
+//   list S    {"id", "taken", "changed", "burst" (its ID, or null), "slow_motion",
+//             "resources": [{"index", "kind", "name", "size" (or null)}]} of each
+//             item taken S seconds since 1970 or later, and of all shots of a burst
+//             with any such one. Last {"audio", "undeletable", "older", "newest" (or
 //             null)}: counts of the items left out and of the older ones, and
 //             when the newest of all but the left out ones was taken
 //   lookup    reads IDs, one per line, prints the same as list of each of those
 //             items which are there, and of all shots of their bursts
-//   download  reads {"id", "index", "name", "kind", "size", "path"} lines,
-//             prints {"id", "index", "result": "done" | "failed" | "no space",
-//             "reason" (only if failed)} of each. Stops after "no space".
-//             Files which failed may stay incomplete.
+//   download  reads {"id", "index", "name", "kind", "size", "path", "rendered"}
+//             lines, prints {"id", "index", "result": "done" | "failed" | "no
+//             space", "reason" (only if failed)} of each. Stops after "no space".
+//             Files which failed may stay incomplete. A rendered one is the slow
+//             motion version of the video, exported as QuickTime
 //   trash     reads IDs, one per line, prints {"result": "done" | "declined"}.
 //             A burst with its cover among them needs all its shots among them
 //
 // Any command prints only {"result": "refused"} if it has no access to Photos.
+import AVFoundation
 import Foundation
 import Photos
 
@@ -32,6 +34,7 @@ struct Job: Decodable {
     let kind: Int
     let size: Int
     let path: String
+    let rendered: Bool
 }
 
 enum Outcome: Equatable {
@@ -166,6 +169,7 @@ func emitItem(_ asset: PHAsset) {
         "taken": dateFormat.format(dateTaken(asset)),
         "changed": dateFormat.format(changed),
         "burst": asset.burstIdentifier as Any? ?? NSNull(),
+        "slow_motion": asset.mediaSubtypes.contains(.videoHighFrameRate),
         "resources": resources,
     ])
 }
@@ -350,6 +354,145 @@ func systemError(_ action: String) -> String {
     return "can't \(action): \(String(cString: strerror(errno)))"
 }
 
+/// The slow motion version being exported. PhotoKit calls back on the main thread or
+/// its own queues, so the main thread has to run its loop, not wait on a semaphore
+final class Export: @unchecked Sendable {
+    private let path: String
+    private let directory: String
+    private let library: String
+
+    private let lock = NSLock()
+    private var outcome: Outcome?
+    private var export: Task<Void, Never>?
+    // Of the download from iCloud, and then of the export
+    private var downloaded = 0.0
+    private var exported = 0.0
+    private var heard = Date()
+
+    init(path: String, directory: String, library: String) {
+        self.path = path
+        self.directory = directory
+        self.library = library
+    }
+
+    func run(_ asset: PHAsset) -> Outcome {
+        let options = PHVideoRequestOptions()
+        options.version = .current
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        options.progressHandler = { fraction, _, _, _ in
+            self.lock.withLock {
+                if fraction > self.downloaded {
+                    self.downloaded = fraction
+                    self.heard = Date()
+                }
+            }
+        }
+        let manager = PHImageManager.default()
+        // Asking for passthrough gives this preset anyway
+        let request = manager.requestExportSession(
+            forVideo: asset, options: options, exportPreset: AVAssetExportPresetHighestQuality,
+            resultHandler: { session, info in self.start(session, info) })
+        while true {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+            let result = lock.withLock { () -> Outcome? in
+                check()
+                return outcome
+            }
+            if let result {
+                if result != .done {
+                    manager.cancelImageRequest(request)
+                    lock.withLock { export?.cancel() }
+                }
+                return result
+            }
+        }
+    }
+
+    private func end(_ result: Outcome) {
+        if outcome == nil {
+            outcome = result
+        }
+    }
+
+    private func check() {
+        // The size isn't known, so leave room for what comes before the next check
+        if freeSpace(directory) <= margin + checkEvery || freeSpace(library) <= margin + checkEvery {
+            end(.noSpace)
+        } else if Date().timeIntervalSince(heard) > silenceLimit {
+            end(.failed("no data for 2 minutes"))
+        }
+    }
+
+    private func start(_ made: AVAssetExportSession?, _ info: [AnyHashable: Any]?) {
+        lock.withLock {
+            if outcome != nil {
+                return
+            }
+            guard let made else {
+                let error = info?[PHImageErrorKey] as? Error
+                end(.failed(error?.localizedDescription ?? "can't export the slow motion"))
+                return
+            }
+            heard = Date()
+            nonisolated(unsafe) let session = made
+            export = Task.detached { await self.write(session) }
+        }
+    }
+
+    private func write(_ session: AVAssetExportSession) async {
+        let progress = Task.detached {
+            for await state in session.states(updateInterval: 0.5) {
+                if case .exporting(let done) = state {
+                    self.advance(done.fractionCompleted)
+                }
+            }
+        }
+        defer { progress.cancel() }
+        do {
+            // Never overwrites, it fails if there's a file
+            try await session.export(to: URL(fileURLWithPath: path), as: .mov)
+            complete(nil)
+        } catch {
+            complete(error)
+        }
+    }
+
+    private func advance(_ fraction: Double) {
+        lock.withLock {
+            if fraction > exported {
+                exported = fraction
+                heard = Date()
+            }
+        }
+    }
+
+    private func complete(_ error: Error?) {
+        lock.withLock {
+            if outcome != nil {
+                return
+            }
+            if let error {
+                end(.failed(error.localizedDescription))
+                return
+            }
+            let file = open(path, O_RDONLY)
+            if file < 0 {
+                end(.failed(systemError("open the file")))
+                return
+            }
+            if lseek(file, 0, SEEK_END) <= 0 {
+                end(.failed("the export is empty"))
+            } else if fcntl(file, F_FULLFSYNC) != 0 {
+                end(.failed(systemError("sync")))
+            } else {
+                end(.done)
+            }
+            close(file)
+        }
+    }
+}
+
 func download(_ job: Job, library: String) -> Outcome {
     let found = PHAsset.fetchAssets(withLocalIdentifiers: [job.id], options: fetchOptions())
     guard let asset = found.firstObject else {
@@ -368,6 +511,9 @@ func download(_ job: Job, library: String) -> Outcome {
     let directory = URL(fileURLWithPath: job.path).deletingLastPathComponent().path
     if freeSpace(directory) - job.size <= margin || freeSpace(library) - job.size <= margin {
         return .noSpace
+    }
+    if job.rendered {
+        return Export(path: job.path, directory: directory, library: library).run(asset)
     }
     // Never overwrites
     let file = open(job.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)

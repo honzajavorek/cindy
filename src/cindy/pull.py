@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
@@ -59,6 +59,9 @@ LEFT_OUT = frozenset(
 )
 
 
+# Seconds, of dates on the coarsest disks, i.e. FAT
+DATE_PRECISION = 2
+
 # Of files being downloaded, exactly as temporary_name() makes them
 TEMPORARY_NAME = re.compile(r"\.cindy-pull-[0-9a-f]{32}\.part")
 
@@ -80,8 +83,9 @@ class Resource:
 class Item:
     """A photo or a video in Apple Photos
 
-    Shots of one burst have the same burst ID. Apple Photos handles them as a unit:
-    trashing the cover shot trashes all of them.
+    Slow motion is a video recorded with a high frame rate, which Apple Photos plays
+    partly slowed down. Shots of one burst have the same burst ID. Apple Photos
+    handles them as a unit: trashing the cover shot trashes all of them.
     """
 
     id: str
@@ -89,16 +93,22 @@ class Item:
     changed: datetime
     resources: tuple[Resource, ...]
     burst: str | None
+    slow_motion: bool
 
 
 @dataclass(frozen=True, slots=True)
 class Download:
-    """A file to be downloaded, and the name to save it under"""
+    """A file to be downloaded, and the name to save it under
+
+    A rendered one isn't a copy of the resource, but the slow motion version which
+    Apple Photos makes of it. Its size isn't known, so the size is only an estimate.
+    """
 
     item: Item
     resource: Resource
     name: str
     size: int
+    rendered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +137,12 @@ def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:
     kinds = {resource.kind for resource in item.resources}
     if not kinds & {ResourceKind.PHOTO, ResourceKind.VIDEO}:
         return Problem(item, "no photo or video")
-    if kinds & LEFT_OUT and not kinds & EDITED.keys():
+    # Unedited slow motion has no full-size video, only the recipe of the slowdown
+    renders = item.slow_motion and kinds == {
+        ResourceKind.VIDEO,
+        ResourceKind.ADJUSTMENT_DATA,
+    }
+    if kinds & LEFT_OUT and not kinds & EDITED.keys() and not renders:
         # Trashing the item would lose the edit
         return Problem(item, "adjusted, but without the edited version")
     downloads: list[Download] = []
@@ -138,7 +153,15 @@ def plan_downloads(item: Item) -> tuple[Download, ...] | Problem:
         if isinstance(download, Problem):
             return download
         downloads.append(download)
+    if renders:
+        downloads.extend(plan_rendering(video) for video in tuple(downloads))
     return tuple(downloads)
+
+
+def plan_rendering(video: Download) -> Download:
+    """Plan the slow motion version of the video, named as an edited one"""
+    name = f"{Path(video.name).stem} (edited).MOV"
+    return replace(video, name=name, rendered=True)
 
 
 def plan_items(
@@ -243,6 +266,15 @@ def find_versions(name: str, taken: Iterable[str]) -> tuple[str, ...]:
         for other in taken
         if name_key(other) == name_key(name) or numbered.fullmatch(name_key(other))
     )
+
+
+def is_rendering_of(size: int, modified: float, taken: datetime) -> bool:
+    """Tell whether a file named as the rendering is the one of an earlier run
+
+    Each export differs, so the content can't be compared. A complete download has the
+    date the item was taken, as precisely as disks can keep it.
+    """
+    return size > 0 and abs(modified - taken.timestamp()) < DATE_PRECISION
 
 
 def describe(item: Item) -> str:

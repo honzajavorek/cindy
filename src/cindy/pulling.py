@@ -21,6 +21,7 @@ from cindy.pull import (
     describe,
     find_trashable,
     find_versions,
+    is_rendering_of,
     is_temporary_name,
     keep_bursts_whole,
     temporary_name,
@@ -71,10 +72,11 @@ def download_items(
                     continue
                 try:
                     path = keep_file(temporary, download)
+                    size = path.stat().st_size
                 except OSError as e:
                     problems.append(f"Problem with {name}: {e}")
                     continue
-                files.setdefault(download.item.id, []).append((path, download.size))
+                files.setdefault(download.item.id, []).append((path, size))
     finally:
         trash_temporary((temporary for _, temporary in pending), problems)
     return [
@@ -94,13 +96,20 @@ def make_job(download: Download, path: Path) -> photos.Job:
         resource.kind,
         download.size,
         str(path),
+        download.rendered,
     )
 
 
 def keep_file(temporary: Path, download: Download) -> Path:
-    """Give the downloaded file its name, or find the identical one already there"""
+    """Give the downloaded file its name, or find the one already there
+
+    Already there is an identical file, or for a rendering one from an earlier run.
+    """
     size = temporary.stat().st_size
-    if size != download.size:
+    if download.rendered:
+        if not size:
+            raise OSError("the export is empty")
+    elif size != download.size:
         raise OSError(f"got {size} of {download.size} bytes")
     set_dates(temporary, download.item.taken)
     directory = temporary.parent
@@ -110,7 +119,7 @@ def keep_file(temporary: Path, download: Download) -> Path:
         if (
             not path.is_symlink()
             and path.is_file()
-            and filecmp.cmp(path, temporary, shallow=False)
+            and is_same(path, temporary, download)
         ):
             click.echo(f"Already there: {name}")
             return path
@@ -118,6 +127,14 @@ def keep_file(temporary: Path, download: Download) -> Path:
     move_safely(temporary, path)
     click.echo(f"Downloaded {path.name}")
     return path
+
+
+def is_same(path: Path, temporary: Path, download: Download) -> bool:
+    """Tell whether the file can be used instead of the downloaded one"""
+    if download.rendered:
+        info = path.stat()
+        return is_rendering_of(info.st_size, info.st_mtime, download.item.taken)
+    return filecmp.cmp(path, temporary, shallow=False)
 
 
 def trash_temporary(paths: Iterable[Path], problems: list[str]) -> None:

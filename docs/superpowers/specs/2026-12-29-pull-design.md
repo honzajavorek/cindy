@@ -19,6 +19,7 @@ $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
    - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
    - A burst is a unit: if any of its shots is that recent, all of them are chosen. Their files are named after each shot's own name plus ` (burst)`, e.g. `IMG_1234 (burst).JPG`, or `IMG_1234 (burst) (edited).HEIC`.
    - If the photo was edited, both versions are downloaded, the other one as `IMG_1234 (edited).HEIC`. If it's a Live Photo, so is its video.
+   - Unedited slow motion video (media subtype `videoHighFrameRate`, a video and adjustment data, no full-size video) has no edited version to copy. The original is downloaded, and Apple's own rendering of the slow motion, named like an edited version, `IMG_1234 (edited).MOV`. See below.
    - Dates created and modified are set to when the photo was taken.
 3. **Trash:** once downloading ends, Cindy says how many items it's about to trash. Then macOS shows its own confirmation, which is the only one: a Touch ID prompt before it would add nothing. The items go to Recently Deleted on all devices, where Apple keeps them for about 30 days.
 
@@ -32,13 +33,22 @@ Pulling can't be all or nothing, as the rest of Cindy is. It's all or nothing fo
 
 - Each file is downloaded under a hidden temporary name in the same directory. It gets its real name only if its size is what Apple Photos says it should be. The rename never overwrites anything.
 - An item is done only when all its files are. Otherwise it stays in Apple Photos, Cindy lists it as a problem, and goes on with the next one. In the end, Cindy exits with an error.
-- An item with a kind of file Cindy doesn't know, or without the original, is a problem, too. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
+- An item with a kind of file Cindy doesn't know, or without the original, is a problem, too, and so is an adjusted item without the edited version, other than unedited slow motion. Data only Apple Photos can use, i.e. the recipe for an edit, is left out on purpose.
 - Before trashing, Cindy looks the downloaded items up again, and checks that all files of the item are in place with the right size, and that the item hasn't changed since it was listed.
 - A burst is trashed only if every shot of it which this lookup finds passes. Otherwise the whole burst stays, with one problem line about it.
 - The script checks again that all shots of a burst whose cover it's about to trash were asked for, else it trashes nothing. Then it passes to macOS only the cover of the burst.
 - A shot which iCloud hasn't brought to the Mac yet can't be seen, so the README tells the user to let syncing finish first when there's a burst. Cindy doesn't wait for it.
 - Ctrl+C or a crash means nothing is trashed. Complete files stay, incomplete ones go to the Trash.
 - If the user declines the confirmation of macOS, everything stays in both places.
+
+## Slow motion
+
+`PHImageManager.requestExportSession(forVideo:)` with the current version and the highest quality preset gives the slowed down video (H.264, 30 fps), with the date and location kept. The passthrough preset silently gives the highest quality one, so that one is asked for. The answer never comes while the main thread is blocked, so the script runs its run loop.
+
+- The rendering is written to a temporary name like other files, and the export never overwrites.
+- Its size isn't known beforehand. The original's size counts as an estimate for the free space before the export, and for `--dry-run`. While exporting, the script stops if free space gets close to 1 GB, and after 2 minutes without progress of the download from iCloud or of the export.
+- It's done only if the export completed and isn't empty. Before trashing, its size has to be the same as after the download.
+- Exports aren't byte-identical, so a rendering can't be compared with the one of an earlier run. A file with its name, or a numbered one, is used instead if it isn't empty and was modified when the video was taken, within 2 s for FAT disks. Only a complete download gets both the name and the date. The new export then goes to the Trash.
 
 ## Disk space
 

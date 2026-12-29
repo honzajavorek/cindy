@@ -53,6 +53,7 @@ class Job:
     kind: int
     size: int
     path: str
+    rendered: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,7 @@ def job_line(job: Job) -> str:
             "kind": job.kind,
             "size": job.size,
             "path": job.path,
+            "rendered": job.rendered,
         }
     )
 
@@ -262,6 +264,12 @@ def _int(value: object) -> int:
     return value
 
 
+def _bool(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise PhotosError(f"expected true or false from Photos, got {value!r}")
+    return value
+
+
 def _date(value: object) -> datetime:
     try:
         date = datetime.fromisoformat(_str(value))
@@ -273,7 +281,10 @@ def _date(value: object) -> datetime:
 
 
 def _item(value: object) -> Item:
-    fields = _fields(value, frozenset({"id", "taken", "changed", "burst", "resources"}))
+    fields = _fields(
+        value,
+        frozenset({"id", "taken", "changed", "burst", "slow_motion", "resources"}),
+    )
     resources = fields["resources"]
     if not isinstance(resources, list):
         raise PhotosError(f"expected a list of files from Photos, got {resources!r}")
@@ -283,6 +294,7 @@ def _item(value: object) -> Item:
         _date(fields["changed"]),
         tuple(_resource(resource) for resource in resources),
         _burst(fields["burst"]),
+        _bool(fields["slow_motion"]),
     )
 
 

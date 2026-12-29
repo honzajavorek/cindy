@@ -173,9 +173,10 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
 def pull(directory: Path, *, days: int, dry_run: bool) -> None:
     """Download photos and videos from Apple Photos to DIRECTORY, then trash them
 
-    Files keep their original bytes and names, nothing is overwritten. Items whose
-    files are all downloaded are moved to Recently Deleted, after you confirm it
-    in the dialog of macOS. Ctrl+C trashes nothing.
+    Files keep their original bytes and names, nothing is overwritten. Unedited slow
+    motion videos are exported slowed down, too. Items whose files are all downloaded
+    are moved to Recently Deleted, after you confirm it in the dialog of macOS.
+    Ctrl+C trashes nothing.
     """
     directory = directory.resolve()
     if not dry_run:

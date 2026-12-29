@@ -50,13 +50,14 @@ def item_dict(**changes: object) -> dict[str, object]:
         "taken": "2031-05-20T10:00:00.000Z",
         "changed": "2031-05-21T11:00:00.000Z",
         "burst": None,
+        "slow_motion": False,
         "resources": [{"index": 0, "kind": 1, "name": "IMG_1234.HEIC", "size": 1000}],
     }
     return base | changes
 
 
 def job(index: int = 0, name: str = "IMG_1234.HEIC") -> Job:
-    return Job("A1", index, name, 1, 1000, "/x/IMG_1234.HEIC")
+    return Job("A1", index, name, 1, 1000, "/x/IMG_1234.HEIC", rendered=False)
 
 
 def resource_list(**changes: object) -> str:
@@ -80,6 +81,7 @@ def test_job_line_has_the_keys_the_script_reads() -> None:
         "kind": 1,
         "size": 1000,
         "path": "/x/IMG_1234.HEIC",
+        "rendered": False,
     }
     assert job_input([job(), job(1)]) == f"{job_line(job())}\n{job_line(job(1))}\n"
 
@@ -111,6 +113,7 @@ def test_parse_list() -> None:
                     Resource(1, 99, "x.bin", None),
                 ),
                 None,
+                slow_motion=False,
             ),
         ),
         audio=2,
@@ -124,6 +127,12 @@ def test_parse_list_of_a_shot_of_a_burst() -> None:
     output = lines(item_dict(burst="X"), LEFT_OUT)
 
     assert parse_list(output).items[0].burst == "X"
+
+
+def test_parse_list_of_a_slow_motion_video() -> None:
+    output = lines(item_dict(slow_motion=True), LEFT_OUT)
+
+    assert parse_list(output).items[0].slow_motion is True
 
 
 def test_parse_list_rejects_an_item_without_burst() -> None:
@@ -165,6 +174,7 @@ def test_parse_list_accepts_the_base_of_rejected_cases() -> None:
         lines(item_dict(resources="none"), LEFT_OUT),
         lines(item_dict(burst=1), LEFT_OUT),
         lines(item_dict(burst=""), LEFT_OUT),
+        lines(item_dict(slow_motion=1), LEFT_OUT),
         lines(item_dict(resources=[7]), LEFT_OUT),
         resource_list(index=True),
         resource_list(size="1"),

@@ -18,6 +18,7 @@ from cindy.pull import (
     find_trashable,
     find_versions,
     format_size,
+    is_rendering_of,
     is_temporary_name,
     keep_bursts_whole,
     plan_downloads,
@@ -37,9 +38,10 @@ def item(
     item_id: str = "A1",
     days_old: float = 1,
     burst: str | None = None,
+    slow_motion: bool = False,
 ) -> Item:
     taken = NOW - timedelta(days=days_old)
-    return Item(item_id, taken, taken, resources or (PHOTO,), burst)
+    return Item(item_id, taken, taken, resources or (PHOTO,), burst, slow_motion)
 
 
 def resource(
@@ -160,6 +162,72 @@ def test_plan_downloads_problem_with_adjustments_without_edited_version(
     )
 
 
+ADJUSTMENTS = resource(ResourceKind.ADJUSTMENT_DATA, "Adjustments.plist")
+
+
+def test_plan_downloads_renders_unedited_slow_motion() -> None:
+    video = item(VIDEO, ADJUSTMENTS, slow_motion=True)
+
+    # The size of the rendering isn't known, the original's one is an estimate
+    assert plan_downloads(video) == (
+        Download(video, VIDEO, "IMG_2345.MOV", 2000),
+        Download(video, VIDEO, "IMG_2345 (edited).MOV", 2000, rendered=True),
+    )
+
+
+def test_plan_downloads_takes_the_edited_version_of_slow_motion() -> None:
+    edited = resource(ResourceKind.FULL_SIZE_VIDEO, "FullSizeRender.mov", index=2)
+    video = item(VIDEO, ADJUSTMENTS, edited, slow_motion=True)
+
+    downloads = plan_downloads(video)
+
+    assert isinstance(downloads, tuple)
+    assert [(each.resource, each.rendered) for each in downloads] == [
+        (VIDEO, False),
+        (edited, False),
+    ]
+
+
+def test_plan_downloads_slow_motion_without_adjustments_is_just_the_video() -> None:
+    video = item(VIDEO, slow_motion=True)
+
+    assert plan_downloads(video) == (Download(video, VIDEO, VIDEO.name, 2000),)
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        (PHOTO, ADJUSTMENTS),
+        (VIDEO, ADJUSTMENTS, resource(ResourceKind.ADJUSTMENT_BASE_VIDEO, index=2)),
+        (VIDEO, resource(ResourceKind.ADJUSTMENT_BASE_VIDEO)),
+    ],
+)
+def test_plan_downloads_problem_with_other_adjusted_slow_motion(
+    resources: tuple[Resource, ...],
+) -> None:
+    video = item(*resources, slow_motion=True)
+
+    assert plan_downloads(video) == Problem(
+        video, "adjusted, but without the edited version"
+    )
+
+
+def test_plan_downloads_problem_with_slow_motion_of_unknown_size() -> None:
+    video = item(replace(VIDEO, size=None), ADJUSTMENTS, slow_motion=True)
+
+    assert plan_downloads(video) == Problem(video, "unknown or zero size")
+
+
+@pytest.mark.parametrize(
+    ("size", "seconds_off", "expected"),
+    [(1, 0, True), (1, 1.9, True), (1, -1.9, True), (1, 2, False), (0, 0, False)],
+)
+def test_is_rendering_of(size: int, seconds_off: float, *, expected: bool) -> None:
+    modified = NOW.timestamp() + seconds_off
+
+    assert is_rendering_of(size, modified, NOW) is expected
+
+
 def test_kinds_have_the_values_of_photokit() -> None:
     assert {kind.name: kind.value for kind in ResourceKind} == {
         "PHOTO": 1,
@@ -270,6 +338,7 @@ def test_find_trashable_returns_unchanged_items() -> None:
         {"resources": (replace(PHOTO, size=1001),)},
         {"resources": (replace(PHOTO, name="IMG_9999.HEIC"),)},
         {"burst": "X"},
+        {"slow_motion": True},
     ],
 )
 def test_find_trashable_leaves_out_changed_and_missing_items(
