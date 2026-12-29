@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from cindy import trash
+from cindy import photos, trash
 
 # The smallest JPEG exiftool can write tags to
 JPEG = base64.b64decode(
@@ -82,3 +82,10 @@ def make_video(tmp_path: Path) -> MakeVideo:
         return path
 
     return make
+
+
+@pytest.fixture(autouse=True)
+def no_photos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the real script unreachable, so that no test can touch the library"""
+    command = ("sh", "-c", 'echo "tests must fake Apple Photos" >&2; exit 1')
+    monkeypatch.setattr(photos, "COMMAND", command)

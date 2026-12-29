@@ -1,0 +1,250 @@
+"""Runs photos.swift, which talks to Apple Photos"""
+
+import json
+import subprocess
+from collections.abc import Generator, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import IO, cast
+
+from cindy.pull import Item, Resource
+
+SCRIPT = Path(__file__).with_name("photos.swift")
+
+COMMAND = ("swift", str(SCRIPT))
+
+REFUSED = (
+    "Cindy has no access to Apple Photos. Allow it in System Settings > "
+    "Privacy & Security > Photos, for the app where the terminal runs, "
+    "then run Cindy again"
+)
+
+
+class PhotosError(Exception):
+    """Apple Photos can't be read or changed, or the script answered unexpectedly"""
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """A file of an item to download, and the path to save it at"""
+
+    id: str
+    index: int
+    name: str
+    kind: int
+    size: int
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What happened to a job, with a reason only if it failed"""
+
+    id: str
+    index: int
+    status: str
+    reason: str | None
+
+
+def job_line(job: Job) -> str:
+    """Describe the job as the script reads it"""
+    return json.dumps(
+        {
+            "id": job.id,
+            "index": job.index,
+            "name": job.name,
+            "kind": job.kind,
+            "size": job.size,
+            "path": job.path,
+        }
+    )
+
+
+def job_input(jobs: Iterable[Job]) -> str:
+    """Describe the jobs, one per line"""
+    return "".join(f"{job_line(job)}\n" for job in jobs)
+
+
+def parse_list(output: str) -> tuple[str, tuple[Item, ...]]:
+    """Read the disk of the library, then the items"""
+    lines = output.splitlines()
+    if not lines:
+        raise PhotosError("Photos printed nothing")
+    disk = _str(_fields(_line(lines[0]), frozenset({"disk"}))["disk"])
+    return disk, tuple(_item(_line(line)) for line in lines[1:])
+
+
+def parse_result(line: str, job: Job) -> Result:
+    """Read the result of the job, which has to be the one for it"""
+    fields = _fields(
+        _line(line), frozenset({"id", "index", "result"}), frozenset({"reason"})
+    )
+    result_id = _str(fields["id"])
+    index = _int(fields["index"])
+    if result_id != job.id or index != job.index:
+        raise PhotosError(
+            f"Photos answered for {result_id!r} {index} instead of the job"
+        )
+    status = _str(fields["result"])
+    if status not in {"done", "failed", "no space"}:
+        raise PhotosError(f"unknown result {status!r} from Photos")
+    if (status == "failed") != ("reason" in fields):
+        raise PhotosError(f"result {status!r} from Photos with a wrong reason")
+    reason = _str(fields["reason"]) if status == "failed" else None
+    return Result(result_id, index, status, reason)
+
+
+def parse_trash(output: str) -> bool:
+    """Tell whether the items were moved to Recently Deleted, not declined"""
+    lines = output.splitlines()
+    if len(lines) != 1:
+        raise PhotosError(f"Photos printed {len(lines)} lines instead of one")
+    status = _str(_fields(_line(lines[0]), frozenset({"result"}))["result"])
+    if status not in {"done", "declined"}:
+        raise PhotosError(f"unknown result {status!r} from Photos")
+    return status == "done"
+
+
+def read_library() -> tuple[str, tuple[Item, ...]]:
+    """Read the disk of the library and all photos and videos which can be deleted"""
+    result = subprocess.run(  # noqa: S603
+        [*COMMAND, "list"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+    )
+    _check_exit(result.returncode, result.stderr)
+    return parse_list(result.stdout)
+
+
+def download(jobs: Iterable[Job]) -> Generator[Result]:
+    """Download the files one by one, yielding each result as soon as it's known
+
+    Stopping the iteration stops the script.
+    """
+    job_list = tuple(jobs)
+    process = subprocess.Popen(  # noqa: S603
+        [*COMMAND, "download"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    stdin = cast("IO[str]", process.stdin)
+    stdout = cast("IO[str]", process.stdout)
+    stderr = cast("IO[str]", process.stderr)
+    # The script reads all jobs before it downloads anything, so this can't block
+    stdin.write(job_input(job_list))
+    stdin.close()
+    results = 0
+    stopped = False
+    try:
+        for line in stdout:
+            if results == len(job_list):
+                raise PhotosError(f"unexpected line from Photos: {line.strip()!r}")
+            result = parse_result(line, job_list[results])
+            results += 1
+            yield result
+            if result.status == "no space":
+                stopped = True
+                break
+        process.wait()
+        _check_exit(process.returncode, stderr.read())
+        if not stopped and results < len(job_list):
+            raise PhotosError(
+                f"Photos stopped after {results} of {len(job_list)} files"
+            )
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait()
+        stdout.close()
+        stderr.close()
+
+
+def trash(ids: Iterable[str]) -> bool:
+    """Move the items to Recently Deleted, return False if the user declined"""
+    result = subprocess.run(  # noqa: S603
+        [*COMMAND, "trash"],
+        input="".join(f"{item_id}\n" for item_id in ids),
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+    )
+    _check_exit(result.returncode, result.stderr)
+    return parse_trash(result.stdout)
+
+
+def _check_exit(code: int, error: str) -> None:
+    if code != 0:
+        raise PhotosError(error.strip() or f"exit status {code}")
+
+
+def _line(line: str) -> object:
+    try:
+        value: object = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise PhotosError(f"unreadable line from Photos: {line!r}") from error
+    if value == {"result": "refused"}:
+        raise PhotosError(REFUSED)
+    return value
+
+
+def _fields(
+    value: object, required: frozenset[str], optional: frozenset[str] = frozenset()
+) -> dict[str, object]:
+    if (
+        not isinstance(value, dict)
+        or not required <= value.keys() <= required | optional
+    ):
+        raise PhotosError(f"unexpected line from Photos: {value!r}")
+    return value
+
+
+def _str(value: object) -> str:
+    if not isinstance(value, str):
+        raise PhotosError(f"expected text from Photos, got {value!r}")
+    return value
+
+
+def _int(value: object) -> int:
+    if type(value) is not int:
+        raise PhotosError(f"expected a whole number from Photos, got {value!r}")
+    return value
+
+
+def _date(value: object) -> datetime:
+    try:
+        date = datetime.fromisoformat(_str(value))
+    except ValueError as error:
+        raise PhotosError(f"unreadable date from Photos: {value!r}") from error
+    if date.tzinfo is None:
+        raise PhotosError(f"date from Photos without a time zone: {value!r}")
+    return date
+
+
+def _item(value: object) -> Item:
+    fields = _fields(value, frozenset({"id", "taken", "changed", "resources"}))
+    resources = fields["resources"]
+    if not isinstance(resources, list):
+        raise PhotosError(f"expected a list of files from Photos, got {resources!r}")
+    return Item(
+        _str(fields["id"]),
+        _date(fields["taken"]),
+        _date(fields["changed"]),
+        tuple(_resource(resource) for resource in resources),
+    )
+
+
+def _resource(value: object) -> Resource:
+    fields = _fields(value, frozenset({"index", "kind", "name", "size"}))
+    size = fields["size"]
+    return Resource(
+        _int(fields["index"]),
+        _int(fields["kind"]),
+        _str(fields["name"]),
+        None if size is None else _int(size),
+    )
