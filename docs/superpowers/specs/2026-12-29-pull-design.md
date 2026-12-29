@@ -53,7 +53,7 @@ Tried on macOS 27.3 with a real library, only reading from it:
 - Access to Photos belongs to the app where the terminal runs, e.g. Ghostty or Herdr Core. It's off until the user allows it in System Settings → Privacy & Security → Photos. Cindy has to say so if it's refused.
 - Previews (`PHImageManager`) come back empty in a command line program, so Cindy doesn't use them.
 
-Not tried yet: moving items to Recently Deleted from a command line program, large videos, and edited photos.
+Trying the finished command, one photo was moved to Recently Deleted, and an edited photo and a video were downloaded. Not tried yet: bursts.
 
 ## Not now
 
