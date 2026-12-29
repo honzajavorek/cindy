@@ -66,7 +66,9 @@ elif command == "lookup":
         if item["id"] in ids or item["burst"] in bursts:
             emit(item)
 elif command == "download":
-    for line in sys.stdin.read().splitlines():
+    lines = sys.stdin.read().splitlines()
+    # As when later files finish first
+    for line in reversed(lines) if state["reverse"] else lines:
         job = json.loads(line)
         log("jobs", job)
         sys.stderr.write(state["warnings"].get(command, ""))
@@ -76,7 +78,8 @@ elif command == "download":
         content = state["files"][key].encode()
         with open(job["path"], "xb") as file:
             file.write(content if action == "done" else content[:1])
-        answer = {"id": job["id"], "index": job["index"], "result": action}
+        answer = {key: job[key] for key in ("id", "index", "rendered")}
+        answer["result"] = action
         if action == "interrupt":
             # Once the earlier files have their names
             while len(list(Path(job["path"]).parent.glob(".cindy-pull-*"))) > 1:
@@ -119,6 +122,7 @@ class Library:
         self.left_out = {"audio": 0, "undeletable": 0}
         self.trash = "done"
         self.lookup_fails = False
+        self.reverse = False
         self.warnings: dict[str, str] = {}
 
     def add(
@@ -985,3 +989,23 @@ def test_checks_a_skipped_file_before_trashing(library: Library, target: Path) -
     assert result.exit_code == 1
     assert "IMG_1.HEIC is missing or has a wrong size" in result.output
     assert len(library.log("trashed_ids")) == 1
+
+
+def test_takes_results_in_any_order(library: Library, target: Path) -> None:
+    library.add("A", ("IMG_2.HEIC", "two"), ("IMG_2.MOV", "live"), days_old=3)
+    add_slow_motion_of(library, "B", "IMG_3.MOV")
+    library.add("C", ("IMG_4.HEIC", "four"))
+    library.actions["C/0"] = "failed"
+    library.reverse = True
+
+    result = library.run(target)
+
+    assert result.exit_code == 1
+    assert read(target) == {
+        "IMG_2.HEIC": "two",
+        "IMG_2.MOV": "live",
+        "IMG_3.MOV": "fast",
+        "IMG_3 (edited).MOV": "slowed",
+    }
+    assert library.log("trashed_ids") == [["A", "B"]]
+    assert "Problem with IMG_4.HEIC" in result.output

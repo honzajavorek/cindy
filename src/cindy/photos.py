@@ -5,7 +5,7 @@ import os
 import select
 import subprocess
 import tempfile
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -75,10 +75,18 @@ class Job:
 class Result:
     """What happened to a job, with a reason only if it failed"""
 
-    id: str
-    index: int
+    job: Job
     status: str
     reason: str | None
+
+
+# What tells a job from the others. A rendering has the index of its video
+type Key = tuple[str, int, bool]
+
+
+def job_key(job: Job) -> Key:
+    """Say what the script answers with to tell which job it means"""
+    return job.id, job.index, job.rendered
 
 
 def job_line(job: Job) -> str:
@@ -124,24 +132,23 @@ def parse_items(output: str) -> tuple[Item, ...]:
     return tuple(_item(_line(line)) for line in output.splitlines())
 
 
-def parse_result(line: str, job: Job) -> Result:
-    """Read the result of the job, which has to be the one for it"""
+def parse_result(line: str, waiting: Mapping[Key, Job]) -> Result:
+    """Read the result of one of the jobs which are waiting for theirs"""
     fields = _fields(
-        _line(line), frozenset({"id", "index", "result"}), frozenset({"reason"})
+        _line(line),
+        frozenset({"id", "index", "rendered", "result"}),
+        frozenset({"reason"}),
     )
-    result_id = _str(fields["id"])
-    index = _int(fields["index"])
-    if result_id != job.id or index != job.index:
-        raise PhotosError(
-            f"Photos answered for {result_id!r} {index} instead of the job"
-        )
+    key = (_str(fields["id"]), _int(fields["index"]), _bool(fields["rendered"]))
+    if key not in waiting:
+        raise PhotosError(f"unexpected line from Photos: {line.strip()!r}")
     status = _str(fields["result"])
     if status not in {"done", "failed", "no space"}:
         raise PhotosError(f"unknown result {status!r} from Photos")
     if (status == "failed") != ("reason" in fields):
         raise PhotosError(f"result {status!r} from Photos with a wrong reason")
     reason = _str(fields["reason"]) if status == "failed" else None
-    return Result(result_id, index, status, reason)
+    return Result(waiting[key], status, reason)
 
 
 def parse_trash(output: str) -> bool:
@@ -166,22 +173,24 @@ def look_up(ids: Iterable[str], *, warn: Warn = show_warning) -> tuple[Item, ...
 
 
 def download(jobs: Iterable[Job], *, warn: Warn = show_warning) -> Generator[Result]:
-    """Download the files one by one, yielding each result as soon as it's known
+    """Download the files, a few at once, yielding each result as soon as it's known
 
+    So the results come in any order, except for "no space", which is the last one.
     Stopping the iteration stops the script.
     """
     job_list = tuple(jobs)
-    results = 0
+    waiting = {job_key(job): job for job in job_list}
     stopped = False
     with closing(_run(("download",), job_input(job_list), warn)) as lines:
         for line in lines:
-            if stopped or results == len(job_list):
+            if stopped:
                 raise PhotosError(f"unexpected line from Photos: {line.strip()!r}")
-            result = parse_result(line, job_list[results])
-            results += 1
+            result = parse_result(line, waiting)
+            del waiting[job_key(result.job)]
             stopped = result.status == "no space"
             yield result
-    if not stopped and results < len(job_list):
+    if not stopped and waiting:
+        results = len(job_list) - len(waiting)
         raise PhotosError(f"Photos stopped after {results} of {len(job_list)} files")
 
 

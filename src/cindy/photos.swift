@@ -10,8 +10,10 @@
 //   lookup    reads IDs, one per line, prints the same as list of each of those
 //             items which are there, and of all shots of their bursts
 //   download  reads {"id", "index", "name", "kind", "size", "path", "rendered"}
-//             lines, prints {"id", "index", "result": "done" | "failed" | "no
-//             space", "reason" (only if failed)} of each. Stops after "no space".
+//             lines, prints {"id", "index", "rendered", "result": "done" | "failed" |
+//             "no space", "reason" (only if failed)} of each as it finishes, so in
+//             any order. Downloads 4 at once, renderings one at a time. After "no
+//             space", starts no more, and prints it last, once the others finish.
 //             Files which failed may stay incomplete. A rendered one is the slow
 //             motion version of the video, exported as QuickTime
 //   trash     reads IDs, one per line, prints {"result": "done" | "declined"}.
@@ -26,6 +28,8 @@ import Photos
 let margin = 1_000_000_000
 let checkEvery = 64_000_000
 let silenceLimit: TimeInterval = 120
+// Files downloaded at once. More of them aren't faster
+let parallel = 4
 
 struct Job: Decodable {
     let id: String
@@ -223,12 +227,76 @@ func lookUp() {
     }
 }
 
+/// What the files being downloaded at once share: the space they still need, when
+/// any of them was last heard from, and the printing of results
+final class Downloads: @unchecked Sendable {
+    let slots = DispatchSemaphore(value: parallel)
+    let running = DispatchGroup()
+
+    private let lock = NSLock()
+    // Bytes still to come to both disks, by paths of the files
+    private var toCome: [String: (directory: Int, library: Int)] = [:]
+    private var heard = Date()
+    // The first one which ran out of space
+    private var full: Job?
+
+    var isFull: Bool { lock.withLock { full != nil } }
+    var lastHeard: Date { lock.withLock { heard } }
+    var expected: (directory: Int, library: Int) {
+        lock.withLock {
+            toCome.values.reduce((0, 0)) { ($0.0 + $1.directory, $0.1 + $1.library) }
+        }
+    }
+
+    func expect(_ path: String, directory: Int, library: Int) {
+        lock.withLock { toCome[path] = (directory, library) }
+    }
+
+    func hear() {
+        lock.withLock { heard = Date() }
+    }
+
+    func report(_ job: Job, _ outcome: Outcome) {
+        lock.withLock {
+            toCome[job.path] = nil
+            var line = resultLine(job)
+            switch outcome {
+            case .done:
+                line["result"] = "done"
+            case .failed(let reason):
+                line["result"] = "failed"
+                line["reason"] = reason
+            case .noSpace:
+                full = full ?? job
+                return
+            }
+            emit(line)
+        }
+    }
+
+    /// Waits for the running ones, then says if there wasn't enough space
+    func finish() {
+        running.wait()
+        if let full {
+            var line = resultLine(full)
+            line["result"] = "no space"
+            emit(line)
+        }
+    }
+
+    private func resultLine(_ job: Job) -> [String: Any] {
+        return ["id": job.id, "index": job.index, "rendered": job.rendered]
+    }
+}
+
 /// One file being downloaded. PhotoKit calls back on its own queue, hence the lock
 final class Transfer: @unchecked Sendable {
     private let size: Int
     private let file: Int32
+    private let path: String
     private let directory: String
     private let library: String
+    private let downloads: Downloads
 
     private let lock = NSLock()
     private let finished = DispatchSemaphore(value: 0)
@@ -238,12 +306,16 @@ final class Transfer: @unchecked Sendable {
     private var fetched = 0
     private var checkedAt = 0
     private var heard = Date()
+    // Until then the request may be waiting behind the others
+    private var started = false
 
-    init(size: Int, file: Int32, directory: String, library: String) {
-        self.size = size
+    init(job: Job, file: Int32, directory: String, library: String, downloads: Downloads) {
+        self.size = job.size
+        self.path = job.path
         self.file = file
         self.directory = directory
         self.library = library
+        self.downloads = downloads
     }
 
     func run(_ resource: PHAssetResource) -> Outcome {
@@ -257,7 +329,8 @@ final class Transfer: @unchecked Sendable {
             completionHandler: { self.complete($0) })
         while finished.wait(timeout: .now() + 1) == .timedOut {
             lock.withLock {
-                if Date().timeIntervalSince(heard) > silenceLimit {
+                let last = started ? heard : max(heard, downloads.lastHeard)
+                if Date().timeIntervalSince(last) > silenceLimit {
                     end(.failed("no data for 2 minutes"))
                 } else {
                     checkSpace()
@@ -298,13 +371,21 @@ final class Transfer: @unchecked Sendable {
         }
     }
 
+    private func hear() {
+        started = true
+        heard = Date()
+        downloads.hear()
+        downloads.expect(
+            path, directory: size - received, library: size - max(received, fetched))
+        checkSpaceIfDue()
+    }
+
     private func progress(_ fraction: Double) {
         lock.withLock {
             let bytes = Int(fraction * Double(size))
             if outcome == nil && bytes > fetched {
                 fetched = bytes
-                heard = Date()
-                checkSpaceIfDue()
+                hear()
             }
         }
     }
@@ -327,8 +408,7 @@ final class Transfer: @unchecked Sendable {
                 }
             }
             received += data.count
-            heard = Date()
-            checkSpaceIfDue()
+            hear()
         }
     }
 
@@ -360,6 +440,7 @@ final class Export: @unchecked Sendable {
     private let path: String
     private let directory: String
     private let library: String
+    private let downloads: Downloads
 
     private let lock = NSLock()
     private var outcome: Outcome?
@@ -368,11 +449,14 @@ final class Export: @unchecked Sendable {
     private var downloaded = 0.0
     private var exported = 0.0
     private var heard = Date()
+    // Until then the request may be waiting behind the downloads
+    private var started = false
 
-    init(path: String, directory: String, library: String) {
+    init(path: String, directory: String, library: String, downloads: Downloads) {
         self.path = path
         self.directory = directory
         self.library = library
+        self.downloads = downloads
     }
 
     func run(_ asset: PHAsset) -> Outcome {
@@ -384,7 +468,7 @@ final class Export: @unchecked Sendable {
             self.lock.withLock {
                 if fraction > self.downloaded {
                     self.downloaded = fraction
-                    self.heard = Date()
+                    self.hear()
                 }
             }
         }
@@ -415,11 +499,21 @@ final class Export: @unchecked Sendable {
         }
     }
 
+    private func hear() {
+        started = true
+        heard = Date()
+    }
+
     private func check() {
-        // The size isn't known, so leave room for what comes before the next check
-        if freeSpace(directory) <= margin + checkEvery || freeSpace(library) <= margin + checkEvery {
+        // The size isn't known, so leave room for what comes before the next check, and
+        // for what's still to come of the files being downloaded
+        let expected = downloads.expected
+        let last = started ? heard : max(heard, downloads.lastHeard)
+        if freeSpace(directory) - expected.directory <= margin + checkEvery
+            || freeSpace(library) - expected.library <= margin + checkEvery
+        {
             end(.noSpace)
-        } else if Date().timeIntervalSince(heard) > silenceLimit {
+        } else if Date().timeIntervalSince(last) > silenceLimit {
             end(.failed("no data for 2 minutes"))
         }
     }
@@ -434,7 +528,7 @@ final class Export: @unchecked Sendable {
                 end(.failed(error?.localizedDescription ?? "can't export the slow motion"))
                 return
             }
-            heard = Date()
+            hear()
             nonisolated(unsafe) let session = made
             export = Task.detached { await self.write(session) }
         }
@@ -462,7 +556,7 @@ final class Export: @unchecked Sendable {
         lock.withLock {
             if fraction > exported {
                 exported = fraction
-                heard = Date()
+                hear()
             }
         }
     }
@@ -493,7 +587,27 @@ final class Export: @unchecked Sendable {
     }
 }
 
-func download(_ job: Job, library: String) -> Outcome {
+func parent(_ path: String) -> String {
+    return URL(fileURLWithPath: path).deletingLastPathComponent().path
+}
+
+/// Tells whether the file fits next to what's still to come of the others, and if so,
+/// counts it among them. The size of a rendering is only an estimate, and it has its
+/// own checks
+func claim(_ job: Job, library: String, downloads: Downloads) -> Bool {
+    let expected = downloads.expected
+    if freeSpace(parent(job.path)) - expected.directory - job.size <= margin
+        || freeSpace(library) - expected.library - job.size <= margin
+    {
+        return false
+    }
+    if !job.rendered {
+        downloads.expect(job.path, directory: job.size, library: job.size)
+    }
+    return true
+}
+
+func download(_ job: Job, library: String, downloads: Downloads) -> Outcome {
     let found = PHAsset.fetchAssets(withLocalIdentifiers: [job.id], options: fetchOptions())
     guard let asset = found.firstObject else {
         return .failed("no longer in the library")
@@ -508,20 +622,20 @@ func download(_ job: Job, library: String) -> Outcome {
     else {
         return .failed("the file changed in the library")
     }
-    let directory = URL(fileURLWithPath: job.path).deletingLastPathComponent().path
-    if freeSpace(directory) - job.size <= margin || freeSpace(library) - job.size <= margin {
-        return .noSpace
-    }
+    let directory = parent(job.path)
     if job.rendered {
-        return Export(path: job.path, directory: directory, library: library).run(asset)
+        let export = Export(
+            path: job.path, directory: directory, library: library, downloads: downloads)
+        return export.run(asset)
     }
     // Never overwrites
     let file = open(job.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
     if file < 0 {
         return errno == ENOSPC ? .noSpace : .failed(systemError("create the file"))
     }
-    let outcome = Transfer(size: job.size, file: file, directory: directory, library: library)
-        .run(resource)
+    let transfer = Transfer(
+        job: job, file: file, directory: directory, library: library, downloads: downloads)
+    let outcome = transfer.run(resource)
     if close(file) != 0 && outcome == .done {
         return .failed(systemError("close"))
     }
@@ -537,21 +651,30 @@ func downloadAll() {
         }
     }
     let library = libraryDisk()
+    let downloads = Downloads()
     for job in jobs {
-        var line: [String: Any] = ["id": job.id, "index": job.index]
-        switch download(job, library: library) {
-        case .done:
-            line["result"] = "done"
-        case .failed(let reason):
-            line["result"] = "failed"
-            line["reason"] = reason
-        case .noSpace:
-            line["result"] = "no space"
-            emit(line)
-            return
+        // Renderings run one at a time here, as they need the main run loop
+        if !job.rendered {
+            downloads.slots.wait()
         }
-        emit(line)
+        let fits = !downloads.isFull && claim(job, library: library, downloads: downloads)
+        if !fits || job.rendered {
+            if !job.rendered {
+                downloads.slots.signal()
+            }
+            if !fits {
+                downloads.report(job, .noSpace)
+                break
+            }
+            downloads.report(job, download(job, library: library, downloads: downloads))
+            continue
+        }
+        DispatchQueue.global().async(group: downloads.running) {
+            downloads.report(job, download(job, library: library, downloads: downloads))
+            downloads.slots.signal()
+        }
     }
+    downloads.finish()
 }
 
 func trash() {

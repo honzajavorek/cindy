@@ -14,7 +14,7 @@ $ cindy pull ~/Pictures/foto/unsorted --since-days-ago=90 --dry-run
 ```
 
 1. **Choose:** photos and videos taken in the last `--since-days-ago` days, 30 by default. Cindy also says how many older ones it leaves alone, and when the newest one was taken, so that it's visible if the phone hasn't uploaded everything yet.
-2. **Download:** oldest first, straight to the directory, which must exist.
+2. **Download:** oldest first, 4 files at once, straight to the directory, which must exist. See below.
    - Files which are there already are skipped, see below.
    - Files have the bytes Apple Photos has, nothing is converted.
    - Files keep their original names. If the name is taken, the new file gets a number, e.g. `IMG_1234 (2).HEIC`, as when merging. If the file in the way is identical, e.g. after an interrupted run, it's used instead, and the new one goes to the Trash.
@@ -54,22 +54,31 @@ Downloading a large library again after an interrupted run took as long as the f
 
 A line per file was useless with thousands of items.
 
-- While downloading, a progress bar on stderr: share of bytes, files and items done, skipped ones included, and the time left, estimated from the rate of the downloaded ones so far. It moves after each file. It's Cindy's own few lines, not click's, so that messages can be printed above it. Without a terminal there's no bar, only the lines before and after.
+- While downloading, a progress bar on stderr: share of bytes, files and items done, skipped ones included, and the time left, estimated from the rate of the downloaded ones so far. It moves after each file, whichever finishes first. It's Cindy's own few lines, not click's, so that messages can be printed above it. Without a terminal there's no bar, only the lines before and after.
 - Details of each file go to a log in the directory, `cindy-pull YYYY-MM-DD at HH.MM.SS.log`, numbered if taken, with everything the terminal shows except the bar, and why a run stopped. `--dry-run` writes none. Sorting skips files named like that, merging treats them as any other.
 - Problems are shown as they happen, and again in the end. What the script writes to stderr is passed on verbatim as it comes, also when it succeeds. The script writes to a file, which Cindy reads while waiting for its output, so that no pipe can fill up.
+
+## Downloading at once
+
+One file at a time was slow. Photos each waited about a second for iCloud, so downloading 4 at once makes them about twice as fast. Videos get no faster, and 8 or 16 at once add nothing.
+
+- Results come as files finish, so they're matched to files by item ID, resource index, and whether it's a rendering, which has the index of its video. Numbers of files of the same name go by which finishes first.
+- Renderings are exported one at a time, as they need the main run loop. Other files go on downloading meanwhile, but no new ones start.
+- A file fails after 2 minutes without data. Before its first data, data of any other file counts, as its request may be waiting behind them.
+- A failed file is that item's problem, as before. Running out of space stops the run: no more files start, the running ones finish if they fit, then the script says so.
 
 ## Slow motion
 
 `PHImageManager.requestExportSession(forVideo:)` with the current version and the highest quality preset gives the slowed down video (H.264, 30 fps), with the date and location kept. The passthrough preset silently gives the highest quality one, so that one is asked for. The answer never comes while the main thread is blocked, so the script runs its run loop.
 
 - The rendering is written to a temporary name like other files, and the export never overwrites.
-- Its size isn't known beforehand. The original's size counts as an estimate for the free space before the export, and for `--dry-run`. While exporting, the script stops if free space gets close to 1 GB, and after 2 minutes without progress of the download from iCloud or of the export.
+- Its size isn't known beforehand. The original's size counts as an estimate for the free space before the export, and for `--dry-run`. While exporting, the script stops if free space gets close to 1 GB, and after 2 minutes without progress of the download from iCloud or of the export. Until it hears of its own, progress of the files being downloaded counts, as it may be waiting behind them.
 - It's done only if the export completed and isn't empty. Before trashing, its size has to be the same as after the download.
 - Exports aren't byte-identical, so a rendering can't be compared with the one of an earlier run. A file with its name, or a numbered one, is used instead if it isn't empty and was modified when the video was taken, within 2 s for FAT disks. Only a complete download gets both the name and the date. It isn't exported again, unless with `--compare-bytes`, and then the new export goes to the Trash.
 
 ## Disk space
 
-Cindy never lets free space drop to 1 GB, neither on the disk with the directory, nor on the one with the Photos library, where macOS may keep what it downloads. It checks both before each file, counting with its size, and regularly while downloading. When there's not enough space, it stops downloading, and offers to trash the items which are done. That way a large library can be pulled in several rounds.
+Cindy never lets free space drop to 1 GB, neither on the disk with the directory, nor on the one with the Photos library, where macOS may keep what it downloads. It checks both before each file, counting with its size and the bytes still to come of the files being downloaded, and regularly while downloading. When there's not enough space, it starts no more files, lets the running ones finish if they fit, and offers to trash the items which are done. That way a large library can be pulled in several rounds.
 
 A large old library is best pulled to an external drive, raising `--since-days-ago` step by step, so that each round ends with trashing. Photos stay in Recently Deleted for about 30 days, which leaves time to compare them with other copies.
 

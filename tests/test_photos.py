@@ -13,6 +13,7 @@ from cindy.photos import (
     Result,
     download,
     job_input,
+    job_key,
     job_line,
     look_up,
     parse_items,
@@ -35,7 +36,7 @@ FAKE = (
 )
 
 REFUSED = {"result": "refused"}
-DONE = {"id": "A1", "index": 0, "result": "done"}
+DONE = {"id": "A1", "index": 0, "rendered": False, "result": "done"}
 LEFT_OUT = {"audio": 0, "undeletable": 0, "older": 0, "newest": None}
 SINCE = datetime(2031, 4, 20, 12, 0, 0, 500000, tzinfo=UTC)
 
@@ -58,6 +59,10 @@ def item_dict(**changes: object) -> dict[str, object]:
 
 def job(index: int = 0, name: str = "IMG_1234.HEIC") -> Job:
     return Job("A1", index, name, 1, 1000, "/x/IMG_1234.HEIC", rendered=False)
+
+
+def rendering() -> Job:
+    return Job("A1", 0, "a (edited).MOV", 2, 1000, "/x/a.MOV", rendered=True)
 
 
 def resource_list(**changes: object) -> str:
@@ -213,39 +218,53 @@ def test_parse_items_refused() -> None:
         parse_items(lines(REFUSED))
 
 
+def waiting(*jobs: Job) -> dict[tuple[str, int, bool], Job]:
+    return {job_key(each): each for each in jobs}
+
+
+def result_line(**changes: object) -> str:
+    return json.dumps(DONE | changes)
+
+
 def test_parse_result() -> None:
-    assert parse_result(lines(DONE).strip(), job()) == Result("A1", 0, "done", None)
-    failed = {"id": "A1", "index": 0, "result": "failed", "reason": "cut"}
-    assert parse_result(lines(failed).strip(), job()) == Result(
-        "A1", 0, "failed", "cut"
-    )
-    no_space = {"id": "A1", "index": 0, "result": "no space"}
-    assert parse_result(lines(no_space).strip(), job()) == Result(
-        "A1", 0, "no space", None
-    )
+    assert parse_result(result_line(), waiting(job())) == Result(job(), "done", None)
+    failed = result_line(result="failed", reason="cut")
+    assert parse_result(failed, waiting(job())) == Result(job(), "failed", "cut")
+    no_space = result_line(result="no space")
+    assert parse_result(no_space, waiting(job())) == Result(job(), "no space", None)
+
+
+def test_parse_result_tells_a_rendering_from_its_original() -> None:
+    jobs = waiting(job(), rendering())
+
+    assert parse_result(result_line(rendered=True), jobs).job == rendering()
+    assert parse_result(result_line(), jobs).job == job()
 
 
 @pytest.mark.parametrize(
     "line",
     [
-        json.dumps({"id": "B2", "index": 0, "result": "done"}),
-        json.dumps({"id": "A1", "index": 1, "result": "done"}),
-        json.dumps({"id": "A1", "index": 0, "result": "maybe"}),
-        json.dumps({"id": "A1", "index": 0, "result": "failed"}),
-        json.dumps({"id": "A1", "index": 0, "result": "done", "reason": "x"}),
-        json.dumps({"id": "A1", "index": 0}),
-        json.dumps({"id": "A1", "index": 0, "result": "done", "x": 1}),
+        result_line(id="B2"),
+        result_line(index=1),
+        result_line(rendered=True),
+        result_line(rendered=0),
+        result_line(result="maybe"),
+        result_line(result="failed"),
+        result_line(reason="x"),
+        json.dumps({"id": "A1", "index": 0, "rendered": False}),
+        json.dumps({"id": "A1", "index": 0, "result": "done"}),
+        result_line(x=1),
         "nope",
     ],
 )
 def test_parse_result_rejects_unexpected_lines(line: str) -> None:
     with pytest.raises(PhotosError):
-        parse_result(line, job())
+        parse_result(line, waiting(job()))
 
 
 def test_parse_result_refused() -> None:
     with pytest.raises(PhotosError, match="System Settings"):
-        parse_result(json.dumps(REFUSED), job())
+        parse_result(json.dumps(REFUSED), waiting(job()))
 
 
 def test_parse_trash() -> None:
@@ -343,28 +362,28 @@ def test_trash_fails(fake: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().err == "found only 1 of 2 items\n"
 
 
-def test_download_yields_results_in_order(fake: Path) -> None:
-    failed = {"id": "A1", "index": 1, "result": "failed", "reason": "cut"}
-    (fake / "download").write_text(lines(DONE, failed))
+def test_download_yields_results_in_the_order_they_come(fake: Path) -> None:
+    failed = DONE | {"index": 1, "result": "failed", "reason": "cut"}
+    (fake / "download").write_text(lines(failed, DONE))
 
     results = list(download([job(0), job(1, "x.MOV")]))
 
     assert results == [
-        Result("A1", 0, "done", None),
-        Result("A1", 1, "failed", "cut"),
+        Result(job(1, "x.MOV"), "failed", "cut"),
+        Result(job(0), "done", None),
     ]
     assert (fake / "input").read_text() == job_input([job(0), job(1, "x.MOV")])
 
 
 def test_download_stops_after_no_space(fake: Path) -> None:
-    no_space = {"id": "A1", "index": 1, "result": "no space"}
+    no_space = DONE | {"index": 1, "result": "no space"}
     (fake / "download").write_text(lines(DONE, no_space))
 
     results = list(download([job(0), job(1), job(2)]))
 
     assert results == [
-        Result("A1", 0, "done", None),
-        Result("A1", 1, "no space", None),
+        Result(job(0), "done", None),
+        Result(job(1), "no space", None),
     ]
 
 
@@ -411,6 +430,13 @@ def test_download_misses_results(fake: Path) -> None:
         list(download([job(0), job(1)]))
 
 
+def test_download_gets_a_result_twice(fake: Path) -> None:
+    (fake / "download").write_text(lines(DONE, DONE))
+
+    with pytest.raises(PhotosError, match="unexpected line"):
+        list(download([job(0), job(1)]))
+
+
 def test_download_gets_more_results_than_jobs(fake: Path) -> None:
     (fake / "download").write_text(lines(DONE, DONE))
 
@@ -431,9 +457,9 @@ def test_download_yields_results_as_they_come(
     (tmp_path / "download").write_text(lines(DONE, DONE | {"index": 1}))
     results = download([job(0), job(1)])
 
-    assert next(results).index == 0
+    assert next(results).job.index == 0
     (tmp_path / "go").touch()
-    assert [result.index for result in results] == [1]
+    assert [result.job.index for result in results] == [1]
 
 
 def test_download_stops_the_script_when_closed(
@@ -448,7 +474,7 @@ def test_download_stops_the_script_when_closed(
     (tmp_path / "download").write_text(lines(DONE))
     results = download([job(0), job(1)])
 
-    assert next(results) == Result("A1", 0, "done", None)
+    assert next(results) == Result(job(0), "done", None)
     results.close()
 
     assert (tmp_path / "terminated").exists()
@@ -502,11 +528,11 @@ def test_passes_on_warnings_while_the_script_runs(
 
     results = list(download([job()], warn=lambda _: (tmp_path / "go").touch()))
 
-    assert [result.index for result in results] == [0]
+    assert [result.job.index for result in results] == [0]
 
 
 def test_download_rejects_a_line_after_no_space(fake: Path) -> None:
-    no_space = {"id": "A1", "index": 0, "result": "no space"}
+    no_space = DONE | {"result": "no space"}
     (fake / "download").write_text(lines(no_space, DONE))
 
     with pytest.raises(PhotosError, match="unexpected line"):

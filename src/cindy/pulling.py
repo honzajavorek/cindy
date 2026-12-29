@@ -65,12 +65,13 @@ def download_items(
     downloads = [download for plan in plans for download in plan]
     present = {} if compare_bytes else find_present(downloads, scan_files(directory))
     files = use_present(directory, downloads, present, journal)
-    pending = [
-        (number, download, directory / temporary_name(uuid4().hex))
-        for number, download in enumerate(downloads)
-        if number not in present
-    ]
-    jobs = [make_job(download, temporary) for _, download, temporary in pending]
+    pending: dict[photos.Job, tuple[int, Download, Path]] = {}
+    for number, download in enumerate(downloads):
+        if number not in present:
+            temporary = directory / temporary_name(uuid4().hex)
+            job = make_job(download, temporary)
+            pending[job] = number, download, temporary
+    jobs = list(pending)
     done = set(present)
     saved: list[int] = []
     already = 0
@@ -81,15 +82,15 @@ def download_items(
         journal.progress(format_progress(progress, time.monotonic() - started))
 
     if jobs:
-        size = sum(download.size for _, download, _ in pending)
+        size = sum(job.size for job in jobs)
         journal.say(f"Downloading {count_files(len(jobs))}, {format_size(size)}")
         show_progress()
     try:
         # Closing stops the script, so that it doesn't write anymore
         with closing(photos.download(jobs, warn=journal.warn)) as results:
-            # Gives a result of each job, in their order
-            for position, result in enumerate(results):
-                number, download, temporary = pending[position]
+            # Gives a result of each job, as they finish
+            for result in results:
+                number, download, temporary = pending[result.job]
                 journal.detail(
                     f"{result.status}: {download.name} ({download.size} bytes) of "
                     f"{describe(download.item)}, ID {download.item.id}"
@@ -107,7 +108,7 @@ def download_items(
                     show_progress()
     finally:
         journal.end_progress()
-        trash_temporary((temporary for _, _, temporary in pending), journal)
+        trash_temporary((temporary for _, _, temporary in pending.values()), journal)
     if jobs:
         report_downloaded(saved, already, journal)
     return [
