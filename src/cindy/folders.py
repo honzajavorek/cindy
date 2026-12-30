@@ -76,9 +76,7 @@ def scan_collection(root: Path) -> list[File]:
             if stat.S_ISDIR(info.st_mode):
                 pending.append(path)
             elif not skip_reason(path, info.st_mode):
-                files.append(
-                    File(path, info.st_size, bool(info.st_flags & stat.SF_DATALESS))
-                )
+                files.append(File(path, info.st_size, is_offloaded(info)))
     return files
 
 
@@ -178,7 +176,9 @@ def inspect(
     """Find out what's at both paths, reading the content only if both are files"""
     source, target = find_kind(path), find_kind(other)
     comparable = source is target is Kind.FILE and same_size(path, other)
-    offloaded = comparable and (is_offloaded(path) or is_offloaded(other))
+    offloaded = comparable and (
+        is_offloaded(path.lstat()) or is_offloaded(other.lstat())
+    )
     unread = offloaded and on_download is None
     if offloaded and on_download:
         on_download(path)
@@ -198,9 +198,9 @@ def same_size(path: Path, other: Path) -> bool:
     return path.lstat().st_size == other.lstat().st_size
 
 
-def is_offloaded(path: Path) -> bool:
+def is_offloaded(info: os.stat_result) -> bool:
     """Tell if the content of the file is only in iCloud"""
-    return bool(path.lstat().st_flags & stat.SF_DATALESS)
+    return bool(info.st_flags & stat.SF_DATALESS)
 
 
 def find_kind(path: Path) -> Kind:
