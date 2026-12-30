@@ -36,7 +36,7 @@ def index_files(files: Iterable[File]) -> dict[int, list[File]]:
 
 def _copy_name(path: Path) -> str:
     """Ignore Cindy's numbering and burst marker, keeping edits and extensions"""
-    stem = re.sub(r" \([0-9]+\)$", "", name_key(path.stem))
+    stem = re.sub(r"(?: \([0-9]+\))+$", "", name_key(path.stem))
     stem = re.sub(r" \(burst\)(?= \(edited\)$|$)", "", stem)
     return stem + name_key(path.suffix)
 

@@ -209,21 +209,29 @@ def test_other_disk(
     assert (salad / "done/x").is_file()
 
 
-@pytest.mark.parametrize("where", ["same", "above", "below", "link"])
-def test_overlap_or_link(salad: Path, collection: Path, where: str) -> None:
+@pytest.mark.parametrize("where", ["same", "above", "below"])
+def test_overlap(salad: Path, where: str) -> None:
     (salad / "x").touch()
     (salad / "sub").mkdir()
-    (collection / "link").symlink_to(salad, target_is_directory=True)
     other = {
         "same": salad,
         "above": salad.parent,
         "below": salad / "sub",
-        "link": collection / "link",
     }[where]
     result = run(salad, other)
     assert result.exit_code == 1
     assert (salad / "x").is_file()
     assert not (salad / "todo").exists()
+
+
+def test_link_to_collection(salad: Path, collection: Path) -> None:
+    (salad / "x").touch()
+    link = salad.parent / "link"
+    link.symlink_to(collection, target_is_directory=True)
+    result = run(salad, link)
+    assert result.exit_code == 1
+    assert f"{link} must be a real directory" in result.output
+    assert list(salad.iterdir()) == [salad / "x"]
 
 
 @pytest.mark.parametrize("name", ["todo", "done"])

@@ -30,6 +30,8 @@ def test_metadata_requires_matching_size_and_name() -> None:
         ("Café (3).jpg", "CAFE\u0301.JPG"),
         ("a.jpg", "a (BURST) (12).JPG"),
         ("a (edited).jpg", "a (burst) (edited) (2).jpg"),
+        ("x.jpg", "x (2) (2).jpg"),
+        ("x (burst) (edited) (3) (4).jpg", "x (edited).jpg"),
     ],
 )
 def test_metadata_ignores_numbering_and_burst_on_either_side(
