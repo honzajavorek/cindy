@@ -549,51 +549,48 @@ def test_favorites_stay_in_photos(tmp_path: Path) -> None:
     # Run the selection code with plain data, without importing Photos.
     source = SCRIPT.read_text()
     selection = source[
-        source.index("func list(since:") : source.index("/// What the files")
+        source.index("func list(since:") : source.index("final class Downloads")
     ]
-    script = tmp_path / "list.swift"
+    # Stop at the first resource read and before constructing deletion targets.
+    download_check = source[
+        source.index("func download(_ job:") : source.index(
+            "    let resources = PHAssetResource", source.index("func download(_ job:")
+        )
+    ]
+    trash_check = source[
+        source.index("func trash()") : source.index("    let targets =")
+    ]
+    script = tmp_path / "main.swift"
     script.write_text(
-        """
-import Foundation
-struct PHAsset {
-    let localIdentifier: String
-    let isFavorite: Bool
-    let burstIdentifier: String?
-    let isHidden = false
-    static func fetchAssets(withLocalIdentifiers ids: [String],
-                            options: Bool) -> [PHAsset] {
-        fetchAssets(with: options).filter { ids.contains($0.localIdentifier) }
-    }
-    static func fetchAssets(withBurstIdentifier id: String,
-                            options: Bool) -> [PHAsset] {
-        fetchAssets(with: options).filter { $0.burstIdentifier == id }
-    }
-    static func fetchAssets(with: Bool) -> [PHAsset] {
-        [PHAsset(localIdentifier: "video", isFavorite: true, burstIdentifier: nil),
-         PHAsset(localIdentifier: "cover", isFavorite: false, burstIdentifier: "b"),
-         PHAsset(localIdentifier: "shot", isFavorite: true, burstIdentifier: "b"),
-         PHAsset(localIdentifier: "photo", isFavorite: false, burstIdentifier: nil)]
-    }
-}
-func readLines() -> [String] { ["video", "cover", "photo"] }
-enum Handling { case pull, audio, undeletable }
-func handling(_ asset: PHAsset) -> Handling { .pull }
-func fetchOptions() -> Bool { true }
-func assets(_ items: [PHAsset]) -> [PHAsset] { items }
-func dateTaken(_ asset: PHAsset) -> Date {
-    Date(timeIntervalSince1970: asset.localIdentifier == "shot" ? 0 : 100)
-}
-let dateFormat = Date.ISO8601FormatStyle()
-func emitItem(_ asset: PHAsset) { print(asset.localIdentifier) }
-func emit(_ summary: [String: Any]) { print(summary["older"] as! Int) }
-"""
+        Path(__file__).with_name("fake_photos.swift").read_text()
         + selection
-        + "\nlist(since: Date(timeIntervalSince1970: 50))\nlookUp()\n"
+        + download_check
+        + '    fatalError("started reading resources")\n}\n'
+        + trash_check
+        + '    fatalError("started deleting")\n}\n'
+        + """
+switch CommandLine.arguments[1] {
+case "list": list(since: Date(timeIntervalSince1970: 50))
+case "lookup": lookUp()
+case "download": print(download(Job(id: "video"), library: "", downloads: Downloads()))
+case "trash": trash()
+default: fatalError()
+}
+"""
     )
-    result = subprocess.run(  # noqa: S603
-        ["swift", str(script)],  # noqa: S607
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    )
-    assert result.stdout.splitlines() == ["photo", "0", "photo"]
+    binary = tmp_path / "fake"
+    subprocess.run(["swiftc", str(script), "-o", str(binary)], check=True)  # noqa: S603, S607
+
+    def run(*args: str, status: int = 0) -> list[str]:
+        result = subprocess.run(  # noqa: S603
+            [str(binary), *args], check=False, text=True, stdout=subprocess.PIPE
+        )
+        assert result.returncode == status
+        return result.stdout.splitlines()
+
+    assert run("list") == ["photo", "0"]
+    assert run("lookup", "video", "cover", "photo") == ["photo"]
+    # A previously selected item has since become a favorite.
+    assert run("download") == ['failed("now a favorite")']
+    assert run("trash", "photo", "video", status=1) == ["some items are now favorites"]
+    assert run("trash", "cover", status=1) == ["a burst now contains a favorite"]
