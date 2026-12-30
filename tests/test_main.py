@@ -820,3 +820,37 @@ def test_sorts_undated_imports_by_creator_or_uuid(
         "chats/2025-09-18/fallback.jpg",
         "other.jpg",
     }
+    for name, source in [
+        (safari, "a file saved by Safari"),
+        (anonymous, "a JPEG with a UUIDv4 file name"),
+        ("one.jpg", "a file saved by WhatsApp"),
+        ("two.jpg", "a file saved by Facebook Messenger"),
+        ("three.jpg", "a file saved by Telegram"),
+        ("four.jpg", "a file saved by Signal"),
+    ]:
+        line = next(
+            line
+            for line in result.output.splitlines()
+            if line.startswith(f"Moving {name} to ")
+        )
+        assert "using FileModifyDate 2025:09:18 12:00:00" in line
+        assert line.endswith(f" of {source}")
+
+
+def test_moves_nothing_if_creator_cannot_be_read(
+    tmp_path: Path, make_photo: MakePhoto, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_photo("dated.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("undated.jpg")
+    script = (
+        'if [ "$3" = com.apple.assetsd.creatorBundleID ]; '
+        'then echo "Creator lookup failed" >&2; '
+        'exit 1; fi; exec /usr/bin/xattr "$@"'
+    )
+    monkeypatch.setattr(quarantine, "COMMAND", ("sh", "-c", script, "sh"))
+
+    result = run(str(tmp_path))
+
+    assert isinstance(result.exception, RuntimeError)
+    assert str(result.exception) == "xattr failed: Creator lookup failed"
+    assert tree(tmp_path) == {"dated.jpg", "undated.jpg"}
