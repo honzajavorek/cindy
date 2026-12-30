@@ -24,7 +24,7 @@ $ cindy ~/Pictures/foto/unsorted
 
 Without an argument, Cindy sorts the current directory.
 It moves files, it doesn't copy them: `x.jpg` taken on May 1, 2024 ends up as `2024-05-01/x.jpg`.
-Screenshots go to `screenshots` instead, even if they have a date.
+Screenshots go to `screenshots` instead, also by date, e.g. `screenshots/2025-02-11/`.
 Other files go to directories by their kind:
 
 -   `audio`: audio
@@ -44,7 +44,7 @@ What to expect:
 -   Logs and incomplete downloads of `cindy pull`, directories, links and hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
--   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
+-   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`. They're sorted by the date in their metadata. If it's missing, by the date in the name, or else by the date the file was created.
 -   Screen recordings, e.g. `Screen Recording 2025-05-08 at 11.06.17.mov`, go to `recordings`, dated or not.
 -   Undated videos downloaded by yt-dlp go to `memes`: names starting with `Video by `, or ending with an ID in brackets, e.g. `Clip [aB3dE6gH9jK].mp4` or `Clip [1000000000000001].mp4`.
 -   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2025-09-18/signal-2025-09-18-071526.jpeg`. Recognized are the names of Telegram (`photo_2025-02-07 09.31.14`), Signal (`signal-2025-09-18-071526`) and WhatsApp (`WhatsApp Image 2025-11-04 at 12.36.48`). Files named otherwise, e.g. `IMG_1234.jpg`, go by the date they were modified if macOS noted that Signal or Telegram saved them. Either date is roughly when the file was sent or saved, not when the photo was taken.

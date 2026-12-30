@@ -13,7 +13,7 @@ def random(path: Path) -> Plan:
     """Plan for an undated file with the date above and nothing else to go by"""
     reason = "the date created 2025-09-20 00:30:00, there's no date taken"
     target = path.parent / "random/2025-09-20" / path.name
-    return Plan(moves=(Move(path, target, reason),), skipped=(), failures=())
+    return Plan(moves=(Move(path, target, reason),), failures=())
 
 
 def test_photo_moves_to_directory_named_by_date() -> None:
@@ -27,7 +27,6 @@ def test_photo_moves_to_directory_named_by_date() -> None:
                 "CreateDate 2024:05:01 10:00:00",
             ),
         ),
-        skipped=(),
         failures=(),
     )
 
@@ -41,36 +40,86 @@ def test_video_date_is_converted_to_time_zone() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "metadata", "reason"),
+    ("name", "metadata", "day", "reason"),
     [
-        ("renamed.png", {"UserComment": "Screenshot"}, "UserComment Screenshot"),
+        (
+            "renamed.png",
+            {"UserComment": "Screenshot"},
+            "2025-09-20",
+            "UserComment Screenshot and the date created 2025-09-20 00:30:00",
+        ),
         (
             "phone.png",
             {"UserComment": "Screenshot", "DateTimeOriginal": "2024:05:01 10:00:00"},
-            "UserComment Screenshot",
+            "2024-05-01",
+            "UserComment Screenshot and DateTimeOriginal 2024:05:01 10:00:00",
         ),
-        ("Screenshot 2025-02-11 at 16-43-08 Example.png", {}, "the file name"),
-        ("Screenshot 2025-02-11 at 16-43-08.png", {}, "the file name"),
-        ("Screenshot 2025-08-05 at 17.23.46.png", {}, "the file name"),
-        ("Screenshot_20250924-113407_Mull.jpg", {}, "the file name"),
-        ("Townscaper 2025-04-19 07-15-33.png", {}, "the file name"),
-        ("Screenshot_20250924-113407_Mull_1.webp", {}, "the file name"),
-        ("Screenshot 2025-01-17 at 8.12.35.png", {}, "the file name"),
-        ("Screenshot 2025-01-17 at 0.37.52.png", {}, "the file name"),
+        # Metadata goes before the name
+        (
+            "Screenshot 2025-08-05 at 17.23.46.png",
+            {"CreateDate": "2024:05:01 10:00:00"},
+            "2024-05-01",
+            "the file name and CreateDate 2024:05:01 10:00:00",
+        ),
+        (
+            "Screenshot 2025-08-05 at 17.23.46.png",
+            {"UserComment": "Screenshot"},
+            "2025-08-05",
+            "UserComment Screenshot and the file name",
+        ),
+        *(
+            (name, {}, day, "the file name")
+            for name, day in [
+                ("Screenshot 2025-02-11 at 16-43-08 Example.png", "2025-02-11"),
+                ("Screenshot 2025-02-11 at 16-43-08.png", "2025-02-11"),
+                ("Screenshot 2025-08-05 at 17.23.46.png", "2025-08-05"),
+                ("Screenshot_20250924-113407_Mull.jpg", "2025-09-24"),
+                ("Townscaper 2025-04-19 07-15-33.png", "2025-04-19"),
+                ("Screenshot_20250924-113407_Mull_1.webp", "2025-09-24"),
+                ("Screenshot 2025-01-17 at 8.12.35.png", "2025-01-17"),
+                ("Screenshot 2025-01-17 at 0.37.52.png", "2025-01-17"),
+            ]
+        ),
     ],
 )
-def test_screenshot_moves_to_its_own_directory(
-    name: str, metadata: dict[str, str], reason: str
+def test_screenshot_moves_to_its_own_directory_by_date(
+    name: str, metadata: dict[str, str], day: str, reason: str
 ) -> None:
     path = Path("photos") / name
 
-    plan = plan_moves({path: {"MIMEType": "image/png"} | metadata})
+    plan = plan_moves(
+        {path: {"MIMEType": "image/png"} | metadata}, created={path: CREATED}
+    )
 
     assert plan == Plan(
-        moves=(Move(path, Path("photos/screenshots") / name, reason),),
-        skipped=(),
+        moves=(Move(path, Path("photos/screenshots") / day / name, reason),),
         failures=(),
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata", "problem"),
+    [
+        ("Screenshot 2025-02-31 at 16-43-08.png", {}, "impossible date in the file"),
+        (
+            "a.png",
+            {"UserComment": "Screenshot", "CreateDate": "yesterday"},
+            "Could not parse date 'yesterday'",
+        ),
+    ],
+)
+def test_screenshot_with_bad_date_is_a_problem(
+    name: str, metadata: dict[str, str], problem: str
+) -> None:
+    path = Path(name)
+    files = {path: {"MIMEType": "image/png"} | metadata}
+
+    plan = plan_moves(files, created={path: CREATED})
+
+    assert not plan.moves
+    assert [failure.path for failure in plan.failures] == [path]
+    assert problem in plan.failures[0].reason
+    assert app_candidates(files, {path: CREATED}) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -112,7 +161,6 @@ def test_screen_recording_moves_to_recordings(metadata: dict[str, str]) -> None:
 
     assert plan_moves({path: metadata}) == Plan(
         moves=(Move(path, Path("photos/recordings") / name, "the file name"),),
-        skipped=(),
         failures=(),
     )
 
@@ -164,7 +212,6 @@ def test_undated_meme_moves_to_memes(name: str) -> None:
 
     assert plan_moves({path: {"MIMEType": "video/mp4"}}) == Plan(
         moves=(Move(path, Path("photos/memes") / name, "the file name"),),
-        skipped=(),
         failures=(),
     )
 
@@ -244,7 +291,6 @@ def test_damaged_file_moves_to_its_own_directory(
 ) -> None:
     assert plan_moves({Path("photos/a"): metadata}) == Plan(
         moves=(Move(Path("photos/a"), Path("photos/damaged/a"), reason),),
-        skipped=(),
         failures=(),
     )
 
@@ -305,7 +351,6 @@ def test_other_files_move_to_directory_named_by_kind(
 
     assert plan_moves({path: metadata}) == Plan(
         moves=(Move(path, Path("photos") / directory / name, reason),),
-        skipped=(),
         failures=(),
     )
 
@@ -316,14 +361,6 @@ def test_undated_moves_to_random_by_date_created(mime_type: str) -> None:
     metadata = {"MIMEType": mime_type, "FileModifyDate": "2025:10:01 10:00:00+02:00"}
 
     assert plan_moves({path: metadata}, created={path: CREATED}) == random(path)
-
-
-def test_undated_is_skipped_without_date_created() -> None:
-    path = Path("undated.jpg")
-
-    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
-
-    assert plan == Plan((), (Problem(path, "no date taken"),), ())
 
 
 def test_reports_every_failure() -> None:
@@ -359,7 +396,6 @@ def test_undated_chat_file_moves_to_chats(mime_type: str, name: str, day: str) -
 
     assert plan_moves({path: {"MIMEType": mime_type}}) == Plan(
         moves=(Move(path, Path("photos/chats") / day / name, "the file name"),),
-        skipped=(),
         failures=(),
     )
 
@@ -409,7 +445,6 @@ def test_chat_name_with_impossible_date_is_a_problem(name: str) -> None:
 
     assert plan == Plan(
         moves=(),
-        skipped=(),
         failures=(Problem(path, "impossible date in the file name"),),
     )
 
@@ -431,7 +466,6 @@ def test_undated_file_saved_by_chat_app_moves_to_chats(
                 f"FileModifyDate {modified} of a file saved by {app}",
             ),
         ),
-        skipped=(),
         failures=(),
     )
 
@@ -462,7 +496,7 @@ def test_undated_file_saved_by_other_app_is_random(app: str) -> None:
         (
             "IMG_1.png",
             {"MIMEType": "image/png", "UserComment": "Screenshot"},
-            "screenshots/IMG_1.png",
+            "screenshots/2025-09-20/IMG_1.png",
         ),
     ],
 )
@@ -472,7 +506,7 @@ def test_app_is_the_last_resort(
     path = Path(name)
     metadata = metadata | {"FileModifyDate": "2025:09:18 10:00:00+02:00"}
 
-    plan = plan_moves({path: metadata}, apps={path: "Signal"})
+    plan = plan_moves({path: metadata}, apps={path: "Signal"}, created={path: CREATED})
 
     assert [move.target for move in plan.moves] == [Path(target)]
 
@@ -543,7 +577,10 @@ def test_app_candidates_include_uuid_before_guessing() -> None:
         video: {"MIMEType": "video/quicktime"},
         Path("dated.jpg"): PHOTO,
     }
-    assert app_candidates(files) == ([photo, video], [photo])
+    screenshot = Path("shot.png")
+    files[screenshot] = {"MIMEType": "image/png", "UserComment": "Screenshot"}
+    created = dict.fromkeys(files, CREATED)
+    assert app_candidates(files, created) == ([photo, video], [photo])
 
 
 def test_uuid_with_invalid_modified_date_is_a_problem() -> None:

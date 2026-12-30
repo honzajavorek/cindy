@@ -81,10 +81,11 @@ def main() -> None:
 def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Screenshots, screen recordings, memes, files from chat apps, downloads from Safari,
-    audio and other files go to directories of their own, and so do empty or damaged
-    files of any kind. Other photos and videos without a date go to random, by the date
-    the file was created.
+    Screenshots go to screenshots, also by date. Screen recordings, memes, files from
+    chat apps, downloads from Safari, audio and other files go to directories of their
+    own, and so do empty or damaged files of any kind. Other photos and videos without
+    a date go to random, by the date the file was created.
+
     Works in the current directory by default. It's all or nothing: if there's any
     other problem, nothing is moved, or everything is moved back.
 
@@ -95,10 +96,10 @@ def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir.resolve()}")
     metadata = read_metadata(files)
-    undated, images = app_candidates(metadata)
+    created = read_created(files)
+    undated, images = app_candidates(metadata, created)
     apps = read_apps(undated)
     creators = read_apps(images, attribute=CREATOR)
-    created = read_created(undated)
     plan = plan_moves(metadata, apps=apps, creators=creators, created=created)
 
     for skip in skipped:

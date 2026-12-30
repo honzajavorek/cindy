@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
-from cindy.dates import find_date_taken, parse_datetime
+from cindy.dates import DateTaken, find_date_taken, parse_datetime
 
 SCREENSHOTS_DIR = "screenshots"
 RECORDINGS_DIR = "recordings"
@@ -112,11 +112,10 @@ class Problem:
 class Plan:
     """What to do with the files
 
-    Skipped files are left alone on purpose. Any failure means nothing should be moved.
+    Any failure means nothing should be moved.
     """
 
     moves: tuple[Move, ...]
-    skipped: tuple[Problem, ...]
     failures: tuple[Problem, ...]
 
 
@@ -132,96 +131,136 @@ def plan_moves(
 
     Apps are names of the apps which saved the files, where known. Creators are IDs of
     the apps which saved them to Apple Photos, and matter only if apps don't decide.
-    Created is when undated files were created, for those which nothing else places.
-    Without it, they are skipped.
+    Created is when the files were created, needed for those with no better date.
     """
     apps = apps or {}
     creators = creators or {}
+    created = created or {}
     moves: list[Move] = []
-    skipped: list[Problem] = []
     failures: list[Problem] = []
-
     for path, metadata in files.items():
-        damage = find_damage_reason(metadata)
-        if damage:
-            moves.append(move_into(DAMAGED_DIR, path, damage))
-            continue
-
-        error = metadata.get("Error")
-        if error == "Unknown file type":
-            moves.append(move_other(path, mime_type=None))
-            continue
-        if error:
-            failures.append(Problem(path, error))
-            continue
-
-        mime_type = metadata["MIMEType"]
-        kind = mime_type.partition("/")[0]
-        if kind not in {"image", "video"}:
-            moves.append(move_other(path, mime_type))
-            continue
-
-        named = move_by_name(path, kind, metadata)
-        if named:
-            moves.append(named)
-            continue
-
         try:
-            taken = find_date_taken(
-                metadata, is_video=kind == "video", timezone=timezone
-            )
-            move = (
-                move_into(taken.day.isoformat(), path, taken.origin)
-                if taken
-                else move_undated(
-                    path, metadata, apps.get(path), creators.get(path, "")
-                )
-                or (None if created is None else move_by_guess(path, metadata, created))
+            moves.append(
+                move_by_content(path, metadata, created, timezone)
+                or move_by_app(path, metadata, apps.get(path), creators.get(path, ""))
+                or move_by_guess(path, metadata, created)
             )
         except ValueError as e:
             failures.append(Problem(path, str(e)))
-            continue
-        if move:
-            moves.append(move)
-        else:
-            skipped.append(Problem(path, "no date taken"))
-
-    return Plan(tuple(moves), tuple(skipped), tuple(failures))
+    return Plan(tuple(moves), tuple(failures))
 
 
 def app_candidates(
-    files: Mapping[Path, Mapping[str, str]],
+    files: Mapping[Path, Mapping[str, str]], created: Mapping[Path, datetime]
 ) -> tuple[list[Path], list[Path]]:
     """List undated files, and images among them, whose saving app is worth checking"""
-    undated = [skip.path for skip in plan_moves(files).skipped]
+    undated = [
+        path for path, metadata in files.items() if needs_app(path, metadata, created)
+    ]
     images = [path for path in undated if files[path]["MIMEType"].startswith("image/")]
     return undated, images
 
 
-def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | None:
-    """Move a screenshot or a screen recording, whether it has a date or not"""
-    if kind == "image":
-        reason = find_screenshot_reason(path.name, metadata)
-        if reason:
-            return move_into(SCREENSHOTS_DIR, path, reason)
-    elif SCREEN_RECORDING_NAME.match(path.name):
+def needs_app(
+    path: Path, metadata: Mapping[str, str], created: Mapping[Path, datetime]
+) -> bool:
+    """Tell if nothing else than the saving app can say where the file belongs"""
+    try:
+        return move_by_content(path, metadata, created) is None
+    except ValueError:
+        # A problem, whatever the app is
+        return False
+
+
+def move_by_content(
+    path: Path,
+    metadata: Mapping[str, str],
+    created: Mapping[Path, datetime],
+    timezone: tzinfo | None = None,
+) -> Move | None:
+    """Move the file by its kind, name or date taken, or return None if it's undated
+
+    Raises ValueError if the file or its date can't be read.
+    """
+    unreadable = move_unreadable(path, metadata)
+    if unreadable:
+        return unreadable
+
+    mime_type = metadata["MIMEType"]
+    kind = mime_type.partition("/")[0]
+    if kind not in {"image", "video"}:
+        return move_other(path, mime_type)
+    is_video = kind == "video"
+    if is_video and SCREEN_RECORDING_NAME.match(path.name):
         return move_into(RECORDINGS_DIR, path, "the file name")
+    taken = find_date_taken(metadata, is_video=is_video, timezone=timezone)
+    reason = None if is_video else find_screenshot_reason(path.name, metadata)
+    if reason:
+        return move_screenshot(path, reason, taken, created)
+    if taken:
+        return move_into(taken.day.isoformat(), path, taken.origin)
+    return move_undated_by_name(path, is_video=is_video)
+
+
+def move_unreadable(path: Path, metadata: Mapping[str, str]) -> Move | None:
+    """Move a file which is damaged or of an unknown type, or return None if it isn't
+
+    Raises ValueError if exiftool failed for any other reason.
+    """
+    damage = find_damage_reason(metadata)
+    if damage:
+        return move_into(DAMAGED_DIR, path, damage)
+    error = metadata.get("Error")
+    if error == "Unknown file type":
+        return move_other(path, mime_type=None)
+    if error:
+        raise ValueError(error)
     return None
 
 
-def move_undated(
+def move_screenshot(
     path: Path,
-    metadata: Mapping[str, str],
-    app: str | None,
-    creator: str,
-) -> Move | None:
-    """Classify undated media by name or saving app"""
-    if metadata["MIMEType"].startswith("video/") and is_meme_name(path):
+    reason: str,
+    taken: DateTaken | None,
+    created: Mapping[Path, datetime],
+) -> Move:
+    """Move a screenshot by the date in its metadata, its name, or the date created"""
+    dated = taken or find_screenshot_date(path.name) or date_created(created[path])
+    # Once is enough if it's the name which tells both
+    reasons = " and ".join(dict.fromkeys((reason, dated.origin)))
+    return move_into(f"{SCREENSHOTS_DIR}/{dated.day.isoformat()}", path, reasons)
+
+
+def find_screenshot_date(name: str) -> DateTaken | None:
+    """Read the day from the name an app gave the screenshot, or return None"""
+    for pattern in SCREENSHOT_NAMES:
+        match = pattern.match(name)
+        if match:
+            # All the names have the date first, then the time
+            digits = "".join(filter(str.isdigit, match[0]))
+            return DateTaken(parse_name_date(digits[:8], "%Y%m%d"), "the file name")
+    return None
+
+
+def date_created(created: datetime) -> DateTaken:
+    """Use the date created in place of the date taken"""
+    return DateTaken(created.date(), f"the date created {created:%Y-%m-%d %H:%M:%S}")
+
+
+def move_undated_by_name(path: Path, *, is_video: bool) -> Move | None:
+    """Move an undated meme or a chat file by its name"""
+    if is_video and is_meme_name(path):
         return move_into(MEMES_DIR, path, "the file name")
     day = find_chat_day(path)
     if day:
         return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
+    return None
 
+
+def move_by_app(
+    path: Path, metadata: Mapping[str, str], app: str | None, creator: str
+) -> Move | None:
+    """Move an undated file by the app which saved it"""
     if app in CHAT_APPS:
         return move_by_modified(CHATS_DIR, path, metadata, f"a file saved by {app}")
     if creator in PHOTO_CREATORS:
@@ -237,11 +276,11 @@ def move_by_guess(
     if metadata["MIMEType"] == "image/jpeg" and UUID4.fullmatch(path.stem):
         evidence = "a JPEG with a UUIDv4 file name"
         return move_by_modified(CHATS_DIR, path, metadata, evidence)
-    date_created = created[path]
+    dated = date_created(created[path])
     return move_into(
-        f"{RANDOM_DIR}/{date_created.date().isoformat()}",
+        f"{RANDOM_DIR}/{dated.day.isoformat()}",
         path,
-        f"the date created {date_created:%Y-%m-%d %H:%M:%S}, there's no date taken",
+        f"{dated.origin}, there's no date taken",
     )
 
 
@@ -264,12 +303,17 @@ def find_chat_day(path: Path) -> date | None:
         match = pattern.fullmatch(path.stem)
         if match:
             digits = "".join(filter(str.isdigit, "".join(match.groups())))
-            try:
-                # Only checks the date and takes the day, there's no time zone
-                return datetime.strptime(digits, "%Y%m%d%H%M%S").date()  # noqa: DTZ007
-            except ValueError as e:
-                raise ValueError("impossible date in the file name") from e
+            return parse_name_date(digits, "%Y%m%d%H%M%S")
     return None
+
+
+def parse_name_date(digits: str, date_format: str) -> date:
+    """Parse the day from digits in a file name"""
+    try:
+        # Only checks the date and takes the day, there's no time zone
+        return datetime.strptime(digits, date_format).date()  # noqa: DTZ007
+    except ValueError as e:
+        raise ValueError("impossible date in the file name") from e
 
 
 def move_other(path: Path, mime_type: str | None) -> Move:
