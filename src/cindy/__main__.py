@@ -79,8 +79,9 @@ def main() -> None:
 def sort(images_dir: Path, *, force: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
-    Screenshots, screen recordings, memes, files from chat apps, audio and other files
-    go to directories of their own, and so do empty or damaged files of any kind.
+    Screenshots, screen recordings, memes, files from chat apps, downloads from Safari,
+    audio and other files go to directories of their own, and so do empty or damaged
+    files of any kind.
     Works in the current directory by default. It's all or nothing: if there's any
     other problem, nothing is moved, or everything is moved back.
 

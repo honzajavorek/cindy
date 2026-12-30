@@ -502,6 +502,23 @@ def test_other_uuid_like_files_stay_put(name: str, mime: str) -> None:
     )
 
 
+def test_quarantine_decides_before_creator() -> None:
+    path = Path("abcdef01-2345-4678-9abc-0123456789ab.jpg")
+    modified = "2025:09:18 00:30:00+02:00"
+    plan = plan_moves(
+        {path: {"MIMEType": "image/jpeg", "FileModifyDate": modified}},
+        apps={path: "Signal"},
+        creators={path: "com.apple.mobilesafari"},
+    )
+    assert plan.moves == (
+        Move(
+            path,
+            Path("chats/2025-09-18") / path,
+            f"FileModifyDate {modified} of a file saved by Signal",
+        ),
+    )
+
+
 def test_app_candidates_include_uuid_before_guessing() -> None:
     photo = Path("abcdef01-2345-4678-9abc-0123456789ab.jpg")
     video = Path("clip.mov")

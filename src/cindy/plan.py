@@ -129,7 +129,8 @@ def plan_moves(
 ) -> Plan:
     """Plan where to move files, based on their metadata
 
-    Apps are names of the apps which saved the files, where known.
+    Apps are names of the apps which saved the files, where known. Creators are IDs of
+    the apps which saved them to Apple Photos, and matter only if apps don't decide.
     """
     apps = apps or {}
     creators = creators or {}
@@ -223,12 +224,12 @@ def move_undated(
     if day:
         return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
 
-    if creator in PHOTO_CREATORS:
-        directory, source = PHOTO_CREATORS[creator]
-        evidence = f"a file saved by {source}"
-    elif app in CHAT_APPS:
+    if app in CHAT_APPS:
         directory = CHATS_DIR
         evidence = f"a file saved by {app}"
+    elif creator in PHOTO_CREATORS:
+        directory, source = PHOTO_CREATORS[creator]
+        evidence = f"a file saved by {source}"
     elif (
         infer_uuid
         and metadata["MIMEType"] == "image/jpeg"

@@ -10,18 +10,21 @@ from pathlib import Path
 # Part of macOS. The full path, so that another xattr on the path isn't picked
 COMMAND = ("/usr/bin/xattr",)
 
-ATTRIBUTE = "com.apple.quarantine"
+QUARANTINE = "com.apple.quarantine"
+# ID of the app which saved the file to Apple Photos
 CREATOR = "com.apple.assetsd.creatorBundleID"
-BUNDLE_ID = re.compile(r"([a-zA-Z0-9.-]+)\n")
+
+VALUES = {
+    # Flags, time, the app, and an ID of the download, which may be empty
+    QUARANTINE: re.compile(r"[0-9a-f]{4};[0-9a-f]{8};([^;\n]*);[0-9A-Fa-f-]*\n"),
+    CREATOR: re.compile(r"([a-zA-Z0-9.-]+)\n"),
+}
 
 # Large batches could exceed the system's limit on the length of a command
 BATCH_SIZE = 500
 
-# Flags, time, the app, and an ID of the download, which may be empty
-VALUE = re.compile(r"[0-9a-f]{4};[0-9a-f]{8};([^;\n]*);[0-9A-Fa-f-]*\n")
 
-
-def read_apps(paths: Sequence[Path], *, attribute: str = ATTRIBUTE) -> dict[Path, str]:
+def read_apps(paths: Sequence[Path], *, attribute: str = QUARANTINE) -> dict[Path, str]:
     """Read names of the apps which saved the files, if macOS noted them"""
     apps: dict[Path, str] = {}
     for batch in batched(paths, BATCH_SIZE, strict=False):
@@ -29,7 +32,7 @@ def read_apps(paths: Sequence[Path], *, attribute: str = ATTRIBUTE) -> dict[Path
     return apps
 
 
-def run_xattr(paths: Sequence[Path], *, attribute: str = ATTRIBUTE) -> dict[Path, str]:
+def run_xattr(paths: Sequence[Path], *, attribute: str = QUARANTINE) -> dict[Path, str]:
     """Run xattr once on all the files and parse what it prints"""
     # Exits with code 1 if any file lacks the attribute, so stderr is checked instead.
     # With -v, names are printed even if there's just one file
@@ -47,7 +50,7 @@ def run_xattr(paths: Sequence[Path], *, attribute: str = ATTRIBUTE) -> dict[Path
 
 
 def parse_output(
-    stdout: str, stderr: str, paths: Sequence[Path], *, attribute: str = ATTRIBUTE
+    stdout: str, stderr: str, paths: Sequence[Path], *, attribute: str = QUARANTINE
 ) -> dict[Path, str]:
     """Parse the output of xattr, making sure it accounts for every file
 
@@ -55,7 +58,6 @@ def parse_output(
     Both outputs keep the order of the files.
     """
     apps: dict[Path, str] = {}
-    pattern = BUNDLE_ID if attribute == CREATOR else VALUE
     position = 0
     missing = ""
     for path in paths:
@@ -63,7 +65,7 @@ def parse_output(
         if not stdout.startswith(prefix, position):
             missing += f"xattr: {path}: No such xattr: {attribute}\n"
             continue
-        match = pattern.match(stdout, position + len(prefix))
+        match = VALUES[attribute].match(stdout, position + len(prefix))
         if not match:
             raise RuntimeError(f"Unexpected output of xattr: {stdout[position:]!r}")
         apps[path] = match[1]

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from cindy import quarantine
-from cindy.quarantine import parse_output, read_apps
+from cindy.quarantine import CREATOR, parse_output, read_apps
 
 # Made up, in the shape apps write them
 SIGNAL = "0083;68cb0f21;Signal;"
@@ -50,6 +50,17 @@ def test_parse_output() -> None:
 def test_parse_output_rejects_unexpected_values(stdout: str) -> None:
     with pytest.raises(RuntimeError, match="Unexpected"):
         parse_output(stdout, "", [Path("a.jpg")])
+
+
+@pytest.mark.parametrize("value", ["", "two words", "a.b;c"])
+def test_parse_output_accepts_only_bundle_ids_of_creators(value: str) -> None:
+    path = Path("a.jpg")
+
+    assert parse_output(
+        "a.jpg: org.example.App-1\n", "", [path], attribute=CREATOR
+    ) == {path: "org.example.App-1"}
+    with pytest.raises(RuntimeError, match="Unexpected"):
+        parse_output(f"a.jpg: {value}\n", "", [path], attribute=CREATOR)
 
 
 @pytest.mark.parametrize(
