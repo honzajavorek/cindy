@@ -465,10 +465,12 @@ def test_download_yields_results_as_they_come(
 def test_download_stops_the_script_when_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Like the real script between files: it goes on, until it's stopped
+    # Like the real script between files: it goes on, until it's stopped. Without wait,
+    # because bash may crash or not notice if the signal comes just as it starts waiting
     script = (
-        "sleep 10 & trap 'kill $!; touch \"$0/terminated\"; exit' TERM; "
-        'cat > /dev/null; cat "$0/download"; wait'
+        "trap 'touch \"$0/terminated\"; exit' TERM; "
+        'cat > /dev/null; cat "$0/download"; '
+        "for _ in $(seq 200); do sleep 0.05; done"
     )
     monkeypatch.setattr(photos, "COMMAND", ("sh", "-c", script, str(tmp_path)))
     (tmp_path / "download").write_text(lines(DONE))
