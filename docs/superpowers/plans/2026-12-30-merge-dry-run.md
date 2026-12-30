@@ -1,5 +1,5 @@
 # Preview a merge
-**Status:** In progress
+**Status:** Complete
 
 Use the existing Click command and merge planner. One review group covers the change.
 
@@ -14,4 +14,4 @@ Use the existing Click command and merge planner. One review group covers the ch
       duplicates and source Trash action, then return before all_or_nothing.
       Document the option in README.md in the same commit.
 - [x] Run Ruff format checks, Ruff lint, mypy and pytest --cov with uv.
-- [ ] Review the change and verify integration.
+- [x] Review the change and verify integration.
