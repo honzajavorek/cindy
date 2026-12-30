@@ -6,6 +6,14 @@ import pytest
 from cindy.plan import Move, Plan, Problem, app_candidates, plan_moves
 
 PHOTO = {"MIMEType": "image/jpeg", "CreateDate": "2024:05:01 10:00:00"}
+CREATED = {"FileCreateDate": "2025:09:20 00:30:00+02:00"}
+
+
+def random(path: Path) -> Plan:
+    """Plan for an undated file with the date above and nothing else to go by"""
+    reason = "FileCreateDate 2025:09:20 00:30:00+02:00, there's no date taken"
+    target = path.parent / "random/2025-09-20" / path.name
+    return Plan(moves=(Move(path, target, reason),), skipped=(), failures=())
 
 
 def test_photo_moves_to_directory_named_by_date() -> None:
@@ -133,10 +141,10 @@ def test_similar_files_are_not_screen_recordings(
     name: str, metadata: dict[str, str], target: str | None
 ) -> None:
     path = Path(name)
-    plan = plan_moves({path: metadata})
+    plan = plan_moves({path: metadata | CREATED})
 
     if target is None:
-        assert plan.skipped == (Problem(path, "no date taken"),)
+        assert plan == random(path)
     else:
         assert [move.target for move in plan.moves] == [Path(target) / name]
 
@@ -190,17 +198,17 @@ def test_dated_video_with_meme_name_moves_to_its_date(name: str) -> None:
 def test_similar_undated_videos_are_not_memes(name: str) -> None:
     path = Path(name)
 
-    plan = plan_moves({path: {"MIMEType": "video/mp4"}})
+    plan = plan_moves({path: {"MIMEType": "video/mp4"} | CREATED})
 
-    assert plan.skipped == (Problem(path, "no date taken"),)
+    assert plan == random(path)
 
 
 def test_undated_image_with_meme_name_is_not_a_meme() -> None:
     path = Path("Clip [aB3dE6gH9jK].jpg")
 
-    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"} | CREATED})
 
-    assert plan.skipped == (Problem(path, "no date taken"),)
+    assert plan == random(path)
 
 
 @pytest.mark.parametrize(
@@ -302,12 +310,29 @@ def test_other_files_move_to_directory_named_by_kind(
     )
 
 
-def test_skips_photos_without_date() -> None:
-    plan = plan_moves({Path("undated.jpg"): {"MIMEType": "image/jpeg"}})
+@pytest.mark.parametrize("mime_type", ["image/jpeg", "image/png", "video/mp4"])
+def test_undated_moves_to_random_by_date_created(mime_type: str) -> None:
+    path = Path("photos/undated")
+    metadata = {"MIMEType": mime_type, "FileModifyDate": "2025:10:01 10:00:00+02:00"}
 
-    assert plan == Plan(
-        moves=(), skipped=(Problem(Path("undated.jpg"), "no date taken"),), failures=()
-    )
+    assert plan_moves({path: metadata | CREATED}) == random(path)
+
+
+def test_undated_with_bad_date_created_is_a_problem() -> None:
+    path = Path("undated.jpg")
+    metadata = {"MIMEType": "image/jpeg", "FileCreateDate": "yesterday"}
+
+    plan = plan_moves({path: metadata})
+
+    assert plan == Plan((), (), (Problem(path, "Could not parse date 'yesterday'"),))
+
+
+def test_undated_is_skipped_without_guessing() -> None:
+    path = Path("undated.jpg")
+
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"}}, guess=False)
+
+    assert plan == Plan((), (Problem(path, "no date taken"),), ())
 
 
 def test_reports_every_failure() -> None:
@@ -373,9 +398,9 @@ def test_dated_chat_file_moves_to_its_date() -> None:
 def test_similar_undated_files_are_not_chats(name: str) -> None:
     path = Path(name)
 
-    plan = plan_moves({path: {"MIMEType": "image/jpeg"}})
+    plan = plan_moves({path: {"MIMEType": "image/jpeg"} | CREATED})
 
-    assert plan.skipped == (Problem(path, "no date taken"),)
+    assert plan == random(path)
 
 
 @pytest.mark.parametrize(
@@ -421,16 +446,16 @@ def test_undated_file_saved_by_chat_app_moves_to_chats(
 
 
 @pytest.mark.parametrize("app", ["Firefox", "sharingd", "signal", "Telegram Lite", ""])
-def test_undated_file_saved_by_other_app_is_skipped(app: str) -> None:
+def test_undated_file_saved_by_other_app_is_random(app: str) -> None:
     path = Path("IMG_1234.jpg")
     metadata = {
         "MIMEType": "image/jpeg",
         "FileModifyDate": "2025:09:18 10:00:00+02:00",
     }
 
-    plan = plan_moves({path: metadata}, apps={path: app})
+    plan = plan_moves({path: metadata | CREATED}, apps={path: app})
 
-    assert plan == Plan((), (Problem(path, "no date taken"),), ())
+    assert plan == random(path)
 
 
 @pytest.mark.parametrize(
@@ -495,11 +520,9 @@ def test_uuid_jpeg_uses_modified_day_only_when_undated(name: str) -> None:
         ("abcdef01-2345-4678-9abc-0123456789ab.png", "image/png"),
     ],
 )
-def test_other_uuid_like_files_stay_put(name: str, mime: str) -> None:
+def test_other_uuid_like_files_are_random(name: str, mime: str) -> None:
     path = Path(name)
-    assert plan_moves({path: {"MIMEType": mime}}).skipped == (
-        Problem(path, "no date taken"),
-    )
+    assert plan_moves({path: {"MIMEType": mime} | CREATED}) == random(path)
 
 
 def test_quarantine_decides_before_creator() -> None:

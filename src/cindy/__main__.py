@@ -82,7 +82,8 @@ def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
 
     Screenshots, screen recordings, memes, files from chat apps, downloads from Safari,
     audio and other files go to directories of their own, and so do empty or damaged
-    files of any kind.
+    files of any kind. Other photos and videos without a date go to random, by the date
+    the file was created.
     Works in the current directory by default. It's all or nothing: if there's any
     other problem, nothing is moved, or everything is moved back.
 
@@ -98,7 +99,7 @@ def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     creators = read_apps(images, attribute=CREATOR)
     plan = plan_moves(metadata, apps=apps, creators=creators)
 
-    for skip in (*skipped, *plan.skipped):
+    for skip in skipped:
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")
 
     failures = (*plan.failures, *find_conflicts(plan.moves))

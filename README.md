@@ -32,6 +32,7 @@ Other files go to directories by their kind:
 -   `documents`: text documents, spreadsheets and presentations (`.rtf`, `.doc`, `.docx`, `.odt`, `.pages`, `.xls`, `.xlsx`, `.ods`, `.numbers`, `.ppt`, `.pptx`, `.odp`)
 -   `texts`: `.txt` and `.md`
 -   `damaged`: empty and damaged files of any kind, including photos and videos
+-   `random`: photos and videos without the date they were taken, unless they belong elsewhere, see below
 -   `files`: everything else, including a few rare formats exiftool doesn't recognize as media, e.g. MIDI
 
 What to expect:
@@ -40,7 +41,7 @@ What to expect:
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
 -   `--dry-run` reads the files and does the same checks, then lists every move and changes nothing.
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
--   Logs and incomplete downloads of `cindy pull`, directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes, chat files and recognized downloads) stay where they are.
+-   Logs and incomplete downloads of `cindy pull`, directories, links and hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
 -   Files are damaged if exiftool says so. It can't recognize all damage, e.g. it doesn't notice a JPEG with the end missing.
 -   Screenshots are recognized by the mark macOS and iPhone put in their metadata, or by the name macOS, browsers, Mull and Townscaper give them, e.g. `Screenshot 2025-02-11 at 16-43-08.png`.
@@ -48,6 +49,7 @@ What to expect:
 -   Undated videos downloaded by yt-dlp go to `memes`: names starting with `Video by `, or ending with an ID in brackets, e.g. `Clip [aB3dE6gH9jK].mp4` or `Clip [1000000000000001].mp4`.
 -   Undated photos and videos from chat apps go to `chats`, by the date in the name, e.g. `chats/2025-09-18/signal-2025-09-18-071526.jpeg`. Recognized are the names of Telegram (`photo_2025-02-07 09.31.14`), Signal (`signal-2025-09-18-071526`) and WhatsApp (`WhatsApp Image 2025-11-04 at 12.36.48`). Files named otherwise, e.g. `IMG_1234.jpg`, go by the date they were modified if macOS noted that Signal or Telegram saved them. Either date is roughly when the file was sent or saved, not when the photo was taken.
 -   For undated images which that doesn't decide, Cindy checks which app Apple Photos recorded as saving them. Safari downloads go to `downloads/YYYY-MM-DD/`. WhatsApp, Signal, Telegram and Facebook Messenger images go to `chats/YYYY-MM-DD/`. Cindy also treats undated JPEGs named with just a UUIDv4 (upper or lower case) as chat images when it has no more specific match. Other apps can use these names too. These folders use the file modification date, which can change after saving.
+-   Any other photos and videos without a date go to `random/YYYY-MM-DD/`, by the date the file was created. That's often when it was saved or copied, not when the photo was taken.
 -   Photos are sorted by the date they were taken. If it's missing, by the date they were digitized.
 -   Videos with the date in UTC are sorted by the time zone of your computer.
 

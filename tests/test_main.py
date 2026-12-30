@@ -16,7 +16,11 @@ from conftest import JPEG, MakePhoto, MakeVideo, set_lock
 
 from cindy import __main__, quarantine, touchid, trash
 from cindy.__main__ import check_place, main
+from cindy.filedates import set_dates
 from cindy.places import ALLOWED_DIRS
+
+CREATED = datetime(2025, 9, 20, 12).astimezone()
+RANDOM = f"FileCreateDate {CREATED:%Y:%m:%d %H:%M:%S%:z}, there's no date taken"
 
 
 def run(*args: str) -> Result:
@@ -71,7 +75,7 @@ def test_sorts_photos_by_date(tmp_path: Path, make_photo: MakePhoto) -> None:
 def test_dry_run_changes_nothing(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo("Screenshot 2025-02-11 at 16-43-08.jpg")
-    make_photo("undated.jpg")
+    set_dates(make_photo("undated.jpg"), CREATED)
     before = set(tmp_path.rglob("*"))
 
     result = run(str(tmp_path), "--dry-run")
@@ -79,12 +83,12 @@ def test_dry_run_changes_nothing(tmp_path: Path, make_photo: MakePhoto) -> None:
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
         f"Reading 3 files in {tmp_path.resolve()}",
-        "Skipping undated.jpg: no date taken",
         (
             "Would move Screenshot 2025-02-11 at 16-43-08.jpg to "
             "screenshots/Screenshot 2025-02-11 at 16-43-08.jpg, using the file name"
         ),
         "Would move a.jpg to 2024-05-01/a.jpg, using CreateDate 2024:05:01 10:00:00",
+        f"Would move undated.jpg to random/2025-09-20/undated.jpg, using {RANDOM}",
         "Dry run, nothing was moved",
     ]
     assert set(tmp_path.rglob("*")) == before
@@ -159,15 +163,15 @@ def test_prints_full_path_only_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
-    make_photo("undated.jpg")
+    set_dates(make_photo("undated.jpg"), CREATED)
     monkeypatch.chdir(tmp_path)
 
     result = run(str(tmp_path) if absolute else ".")
 
     assert result.output.splitlines() == [
         f"Reading 2 files in {tmp_path.resolve()}",
-        "Skipping undated.jpg: no date taken",
         "Moving a.jpg to 2024-05-01/a.jpg, using CreateDate 2024:05:01 10:00:00",
+        f"Moving undated.jpg to random/2025-09-20/undated.jpg, using {RANDOM}",
     ]
 
 
@@ -270,6 +274,7 @@ def test_sorts_files_saved_by_chat_apps(
             check=True,
         )
         os.utime(path, (modified, modified))
+    set_dates(browser, CREATED)
 
     result = run(str(tmp_path))
 
@@ -277,9 +282,8 @@ def test_sorts_files_saved_by_chat_apps(
     assert tree(tmp_path) == {
         "chats/2025-09-18/IMG_1234.jpg",
         "chats/2025-09-18/IMG_1235.mov",
-        "IMG_1236.jpg",
+        "random/2025-09-20/IMG_1236.jpg",
     }
-    assert "Skipping IMG_1236.jpg: no date taken\n" in result.output
     assert "of a file saved by Signal" in result.output
 
 
@@ -356,7 +360,6 @@ def test_leaves_some_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
     (tmp_path / "album").mkdir()
     (tmp_path / "empty").mkdir()
     make_photo("album/a.jpg", CreateDate="2024:05:01 10:00:00")
-    make_photo("undated.jpg")
     (tmp_path / ".localized").touch()
     (tmp_path / "link.jpg").symlink_to("album/a.jpg")
     before = tree(tmp_path)
@@ -368,11 +371,29 @@ def test_leaves_some_files_alone(tmp_path: Path, make_photo: MakePhoto) -> None:
     for name, reason in {
         "album": "not a file",
         "empty": "not a file",
-        "undated.jpg": "no date taken",
         ".localized": "hidden",
         "link.jpg": "a link",
     }.items():
         assert f"Skipping {name}: {reason}\n" in result.output
+
+
+def test_random_uses_date_created_and_stays_there(
+    tmp_path: Path, make_photo: MakePhoto, make_video: MakeVideo
+) -> None:
+    photo = make_photo("undated.jpg")
+    video = make_video("undated.mov", datetime(1904, 1, 1, tzinfo=UTC))
+    modified = datetime(2025, 10, 1, 12).astimezone().timestamp()
+    for path in photo, video:
+        set_dates(path, CREATED)
+        os.utime(path, (modified, modified))
+    expected = {"random/2025-09-20/undated.jpg", "random/2025-09-20/undated.mov"}
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert tree(tmp_path) == expected
+    assert run(str(tmp_path)).exit_code == 0
+    assert tree(tmp_path) == expected
 
 
 def test_empty_directory(tmp_path: Path) -> None:
@@ -842,6 +863,7 @@ def test_sorts_undated_imports_by_creator_or_uuid(
             check=True,
         )
         os.utime(path, (modified, modified))
+    set_dates(tmp_path / "other.jpg", CREATED)
 
     result = run(str(tmp_path))
 
@@ -854,7 +876,7 @@ def test_sorts_undated_imports_by_creator_or_uuid(
         "chats/2025-09-18/three.jpg",
         "chats/2025-09-18/four.jpg",
         "chats/2025-09-18/fallback.jpg",
-        "other.jpg",
+        "random/2025-09-20/other.jpg",
     }
     for name, source in [
         (safari, "a file saved by Safari"),

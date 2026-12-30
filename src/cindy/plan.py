@@ -16,6 +16,7 @@ DOWNLOADS_DIR = "downloads"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
+RANDOM_DIR = "random"
 DAMAGED_DIR = "damaged"
 
 # Other errors don't mean damage, e.g. exiftool may not have a permission to read
@@ -124,13 +125,14 @@ def plan_moves(
     *,
     apps: Mapping[Path, str] | None = None,
     creators: Mapping[Path, str] | None = None,
-    infer_uuid: bool = True,
+    guess: bool = True,
     timezone: tzinfo | None = None,
 ) -> Plan:
     """Plan where to move files, based on their metadata
 
     Apps are names of the apps which saved the files, where known. Creators are IDs of
     the apps which saved them to Apple Photos, and matter only if apps don't decide.
+    Without guessing, undated files which nothing else places are skipped.
     """
     apps = apps or {}
     creators = creators or {}
@@ -175,7 +177,7 @@ def plan_moves(
                     metadata,
                     apps.get(path),
                     creators.get(path, ""),
-                    infer_uuid=infer_uuid,
+                    guess=guess,
                 )
             )
         except ValueError as e:
@@ -192,8 +194,8 @@ def plan_moves(
 def app_candidates(
     files: Mapping[Path, Mapping[str, str]],
 ) -> tuple[list[Path], list[Path]]:
-    """Check the saving app before guessing from a UUID file name"""
-    undated = [skip.path for skip in plan_moves(files, infer_uuid=False).skipped]
+    """List undated files, and images among them, whose saving app is worth checking"""
+    undated = [skip.path for skip in plan_moves(files, guess=False).skipped]
     images = [path for path in undated if files[path]["MIMEType"].startswith("image/")]
     return undated, images
 
@@ -215,9 +217,9 @@ def move_undated(
     app: str | None,
     creator: str,
     *,
-    infer_uuid: bool,
+    guess: bool,
 ) -> Move | None:
-    """Classify undated media by name or saving app"""
+    """Classify undated media by name or saving app, or by date created if guessing"""
     if metadata["MIMEType"].startswith("video/") and is_meme_name(path):
         return move_into(MEMES_DIR, path, "the file name")
     day = find_chat_day(path)
@@ -230,15 +232,19 @@ def move_undated(
     elif creator in PHOTO_CREATORS:
         directory, source = PHOTO_CREATORS[creator]
         evidence = f"a file saved by {source}"
-    elif (
-        infer_uuid
-        and metadata["MIMEType"] == "image/jpeg"
-        and UUID4.fullmatch(path.stem)
-    ):
+    elif not guess:
+        return None
+    elif metadata["MIMEType"] == "image/jpeg" and UUID4.fullmatch(path.stem):
         directory = CHATS_DIR
         evidence = "a JPEG with a UUIDv4 file name"
     else:
-        return None
+        created = metadata["FileCreateDate"]
+        day = parse_datetime(created).date()
+        return move_into(
+            f"{RANDOM_DIR}/{day.isoformat()}",
+            path,
+            f"FileCreateDate {created}, there's no date taken",
+        )
 
     modified = metadata["FileModifyDate"]
     day = parse_datetime(modified).date()
