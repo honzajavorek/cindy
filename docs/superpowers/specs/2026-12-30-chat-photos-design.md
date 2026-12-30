@@ -2,7 +2,8 @@
 
 Keep existing screenshot and embedded date rules. For otherwise unsorted
 photos, use the app recorded by Apple Photos when identifiable. Mobile Safari
-means `downloads/YYYY-MM-DD/`, Telegram means `chats/YYYY-MM-DD/`.
+goes to `downloads/YYYY-MM-DD/`. Telegram, WhatsApp, Signal and Facebook Messenger
+go to `chats/YYYY-MM-DD/`.
 A JPEG whose entire name before the extension is a canonical UUIDv4 in
 either case also belongs in chats when no more specific evidence is available.
 That filename is a heuristic and can catch unrelated images.
