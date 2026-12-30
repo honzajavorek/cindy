@@ -245,7 +245,7 @@ def test_output_links(salad: Path, collection: Path, name: str) -> None:
 
 
 @pytest.mark.parametrize("name", ["todo/z", "todo/._z", "z", "todo"])
-def test_preflight(salad: Path, collection: Path, name: str) -> None:
+def test_preflight(salad: Path, collection: Path, name: str, trashed: Path) -> None:
     (salad / "a").touch()
     (salad / "z").touch()
     problem = salad / name
@@ -263,6 +263,8 @@ def test_preflight(salad: Path, collection: Path, name: str) -> None:
             set_lock(problem, "nouchg")
         assert "locked" in result.output
     assert result.exit_code == 1
+    assert "Nothing was moved" in result.output
+    assert not list(trashed.iterdir())
     assert (salad / "a").is_file()
     assert (salad / "z").is_file()
     assert not (salad / "done").exists()
@@ -355,7 +357,7 @@ def test_link_to_salad(salad: Path, collection: Path) -> None:
     assert (salad / "x").is_file()
 
 
-def test_companion_locked(salad: Path, collection: Path) -> None:
+def test_companion_locked(salad: Path, collection: Path, trashed: Path) -> None:
     (salad / "x").touch()
     companion = salad / "._x"
     companion.write_bytes(bytes.fromhex("00051607"))
@@ -365,6 +367,8 @@ def test_companion_locked(salad: Path, collection: Path) -> None:
     finally:
         set_lock(companion, "nouchg")
     assert result.exit_code == 1
+    assert "Nothing was moved" in result.output
+    assert not list(trashed.iterdir())
     assert sorted(p.name for p in salad.iterdir()) == ["._x", "x"]
 
 
