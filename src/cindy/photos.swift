@@ -1,6 +1,8 @@
 // Talks to Apple Photos, and does nothing else. Prints one JSON object per line,
 // and exits with an error if anything unexpected happens.
 //
+// Favorites and their entire bursts are excluded from list and lookup.
+//
 //   list S    {"id", "taken", "changed", "burst" (its ID, or null), "slow_motion",
 //             "resources": [{"index", "kind", "name", "size" (or null)}]} of each
 //             item taken S seconds since 1970 or later, and of all shots of a burst
@@ -184,12 +186,16 @@ func list(since: Date) {
     var older = 0
     var newest: Date?
     var found: [(asset: PHAsset, taken: Date)] = []
-    for asset in assets(PHAsset.fetchAssets(with: fetchOptions())) {
+    let library = assets(PHAsset.fetchAssets(with: fetchOptions()))
+    let protected = favoriteBursts(library)
+    for asset in library {
         switch handling(asset) {
         case .pull:
             let taken = dateTaken(asset)
             newest = max(newest ?? taken, taken)
-            found.append((asset, taken))
+            if !isProtected(asset, in: protected) {
+                found.append((asset, taken))
+            }
         case .audio:
             audio += 1
         case .undeletable:
@@ -212,14 +218,25 @@ func list(since: Date) {
     ])
 }
 
+func favoriteBursts(_ items: [PHAsset]) -> Set<String> {
+    Set(items.lazy.filter { $0.isFavorite }.compactMap { $0.burstIdentifier })
+}
+
+func isProtected(_ asset: PHAsset, in bursts: Set<String>) -> Bool {
+    asset.isFavorite || asset.burstIdentifier.map(bursts.contains) == true
+}
+
 func lookUp() {
     let found = assets(
         PHAsset.fetchAssets(withLocalIdentifiers: readLines(), options: fetchOptions()))
     let shots = Set(found.compactMap { $0.burstIdentifier }).flatMap {
         assets(PHAsset.fetchAssets(withBurstIdentifier: $0, options: fetchOptions()))
     }
+    let items = found + shots
+    let protected = favoriteBursts(items)
     var seen: Set<String> = []
-    for asset in found + shots where seen.insert(asset.localIdentifier).inserted {
+    for asset in items where seen.insert(asset.localIdentifier).inserted {
+        if isProtected(asset, in: protected) { continue }
         // Fetching by ID may find hidden items, which stay where they are
         if handling(asset) == .pull && !asset.isHidden {
             emitItem(asset)
@@ -612,6 +629,9 @@ func download(_ job: Job, library: String, downloads: Downloads) -> Outcome {
     guard let asset = found.firstObject else {
         return .failed("no longer in the library")
     }
+    guard !asset.isFavorite else {
+        return .failed("now a favorite")
+    }
     let resources = PHAssetResource.assetResources(for: asset)
     guard resources.indices.contains(job.index) else {
         return .failed("the file changed in the library")
@@ -686,6 +706,9 @@ func trash() {
     if found.count != ids.count {
         fail("found only \(found.count) of \(ids.count) items")
     }
+    if assets(found).contains(where: { $0.isFavorite }) {
+        fail("some items are now favorites")
+    }
     if !assets(found).allSatisfy({ $0.canPerform(.delete) }) {
         fail("some items can't be deleted")
     }
@@ -695,6 +718,9 @@ func trash() {
     let covered = Set(assets(found).filter { $0.representsBurst }.compactMap { $0.burstIdentifier })
     for burst in covered {
         let shots = assets(PHAsset.fetchAssets(withBurstIdentifier: burst, options: fetchOptions()))
+        if shots.contains(where: { $0.isFavorite }) {
+            fail("a burst now contains a favorite")
+        }
         if !shots.allSatisfy({ requested.contains($0.localIdentifier) }) {
             fail("not all shots of a burst are to be trashed")
         }

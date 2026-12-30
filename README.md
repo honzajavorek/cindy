@@ -85,6 +85,7 @@ Downloads photos and videos taken in the last 30 days, or as many as `--since-da
 What to expect:
 
 -   Access to Photos belongs to the app where the terminal runs, e.g. Terminal or Ghostty. Allow it in System Settings > Privacy & Security > Photos.
+-   Cindy skips photos and videos marked as favorites (♥) in Apple Photos. If any shot in a burst is a favorite, Cindy skips the whole burst. It checks again before moving items to Recently Deleted.
 -   Cindy says how many older items it leaves alone, and when the newest item was taken, so that you can see if the phone hasn't uploaded everything yet. `--dry-run` also says how many items it would pull, their size and dates, and changes nothing.
 -   Cindy reads the details only of the items it pulls, and before trashing looks just those up again. That takes seconds, even with a large library, unless `--since-days-ago` reaches far back.
 -   Files have the bytes and names Apple Photos has, nothing is converted, except for slow motion, see below. Both their dates are set to when the photo was taken.
