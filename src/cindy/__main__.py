@@ -76,7 +76,8 @@ def main() -> None:
     is_flag=True,
     help="Sort a directory which isn't allowed, after confirming it with Touch ID.",
 )
-def sort(images_dir: Path, *, force: bool) -> None:
+@click.option("--dry-run", is_flag=True, help="Only show what would be done.")
+def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     """Move photos and videos in IMAGES_DIR to directories by the date they were taken
 
     Screenshots, screen recordings, memes, files from chat apps, downloads from Safari,
@@ -105,6 +106,11 @@ def sort(images_dir: Path, *, force: bool) -> None:
         for failure in failures:
             click.echo(f"Problem with {failure.path.name}: {failure.reason}", err=True)
         raise click.ClickException("Nothing was moved")
+
+    if dry_run:
+        report_moves(images_dir, images_dir, plan.moves)
+        click.echo("Dry run, nothing was moved")
+        return
 
     with all_or_nothing() as transaction:
         for move in plan.moves:
@@ -147,7 +153,15 @@ def merge(source: Path, target: Path, *, force: bool, dry_run: bool) -> None:
         raise click.ClickException(f"{overlap}. Nothing was moved")
 
     click.echo(f"Merging {source} into {target}")
-    entries, problems = compare(source, target)
+
+    def on_download(path: Path) -> None:
+        size = format_size(path.lstat().st_size)
+        name = path.relative_to(source)
+        click.echo(f"Downloading {name} from iCloud to compare it ({size})")
+
+    entries, problems = compare(
+        source, target, on_download=None if dry_run else on_download
+    )
     problems.extend(find_locked(source, entries))
     if problems:
         for problem in problems:
@@ -412,15 +426,31 @@ def report_dry_run(plans: Sequence[Sequence[Download]]) -> None:
     click.echo(summary)
 
 
-def report_merge(source: Path, target: Path, plan: MergePlan) -> None:
-    """Say what the merge would do"""
-    for move in plan.moves:
+def report_moves(source: Path, target: Path, moves: Iterable[Move]) -> None:
+    """Say what would be moved, with paths relative to the directories"""
+    for move in moves:
         name = move.source.relative_to(source)
         new_name = move.target.relative_to(target)
         click.echo(f"Would move {name} to {new_name}, using {move.reason}")
+
+
+def report_merge(source: Path, target: Path, plan: MergePlan) -> None:
+    """Say what the merge would do"""
+    report_moves(source, target, plan.moves)
     for path in plan.duplicates:
         name = path.relative_to(source)
         click.echo(f"Would trash {name}, the target has the same file")
+    for path in plan.unread:
+        name = path.relative_to(source)
+        click.echo(
+            f"Would trash or rename {name}, the target has a file of the same size, "
+            "but comparing them needs a download from iCloud"
+        )
+    if plan.unread:
+        size = format_size(sum(path.lstat().st_size for path in plan.unread))
+        click.echo(
+            f"Would download from iCloud to compare: {len(plan.unread)} ({size})"
+        )
     click.echo(f"Would move {source} to the Trash")
     click.echo("Dry run, nothing was moved")
 

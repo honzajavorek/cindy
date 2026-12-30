@@ -1,7 +1,9 @@
 """Runs whole merges on temporary directories, with a made-up Trash"""
 
+import filecmp
 import os
 import signal
+import stat
 import subprocess
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from conftest import set_lock
 
 from cindy import __main__, touchid, transaction, trash
 from cindy.__main__ import main
-from cindy.pull import is_log_name
+from cindy.pull import format_size, is_log_name
 
 
 def run(*args: str | Path) -> Result:
@@ -130,6 +132,79 @@ def test_dry_run_changes_nothing(source: Path, target: Path, trashed: Path) -> N
     ]
     assert (read(source), read(target)) == before
     assert not read(trashed)
+
+
+def offload(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
+    """Make files look like they're only in iCloud"""
+    original = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        info = original(path)
+        if path in paths:
+            return os.stat_result(info, {"st_flags": stat.SF_DATALESS})
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+
+def test_dry_run_does_not_download(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"a/x.jpg": "same", "y.jpg": "from", "z.jpg": "longer", "l.jpg": "l"})
+    write(target, {"a/x.jpg": "same", "y.jpg": "to y", "z.jpg": "z", "l.jpg": "l"})
+    # Offloaded in the target, in the source, and with another size
+    offload(monkeypatch, target / "a/x.jpg", source / "y.jpg", target / "z.jpg")
+    compared = []
+    original = filecmp.cmp
+
+    def cmp(path: Path, other: Path, *, shallow: bool) -> bool:
+        compared.append(path)
+        return original(path, other, shallow=shallow)
+
+    monkeypatch.setattr(filecmp, "cmp", cmp)
+
+    result = run(source, target, "--dry-run")
+
+    assert result.exit_code == 0, result.output
+    assert compared == [source / "l.jpg"]
+    reason = (
+        "the target has a file of the same size, "
+        "but comparing them needs a download from iCloud"
+    )
+    assert result.output.splitlines()[1:] == [
+        "Would move z.jpg to z (2).jpg, using a new name, z.jpg is a different file",
+        "Would trash l.jpg, the target has the same file",
+        f"Would trash or rename a/x.jpg, {reason}",
+        f"Would trash or rename y.jpg, {reason}",
+        f"Would download from iCloud to compare: 2 ({format_size(8)})",
+        f"Would move {source} to the Trash",
+        "Dry run, nothing was moved",
+    ]
+
+
+def test_says_what_it_downloads(
+    source: Path, target: Path, trashed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(source, {"a/x.jpg": "same", "y.jpg": "from", "z.jpg": "longer", "l.jpg": "l"})
+    write(target, {"a/x.jpg": "same", "y.jpg": "to y", "z.jpg": "z", "l.jpg": "l"})
+    offload(monkeypatch, target / "a/x.jpg", source / "y.jpg", target / "z.jpg")
+
+    result = run(source, target)
+
+    assert result.exit_code == 0, result.output
+    assert [line for line in result.output.splitlines() if "Downloading" in line] == [
+        f"Downloading a/x.jpg from iCloud to compare it ({format_size(4)})",
+        f"Downloading y.jpg from iCloud to compare it ({format_size(4)})",
+    ]
+    assert read(target) == {
+        "a/x.jpg": "same",
+        "y.jpg": "to y",
+        "y (2).jpg": "from",
+        "z.jpg": "z",
+        "z (2).jpg": "longer",
+        "l.jpg": "l",
+    }
+    assert read(trashed) == {"from/a/x.jpg": "same", "from/l.jpg": "l"}
 
 
 def test_dry_run_finds_problems(source: Path, target: Path) -> None:

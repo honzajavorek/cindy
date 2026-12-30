@@ -4,7 +4,7 @@ import ctypes
 import filecmp
 import os
 import stat
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -130,11 +130,15 @@ def find_match(
     return None
 
 
-def compare(source: Path, target: Path) -> tuple[list[Entry], list[Problem]]:
+def compare(
+    source: Path, target: Path, *, on_download: Callable[[Path], None] | None
+) -> tuple[list[Entry], list[Problem]]:
     """Compare what's in the source directory with the target directory
 
     Directories missing in the target are one entry, regardless of what's in them.
-    Companions aren't listed, they go where their files go.
+    Companions aren't listed, they go where their files go. Files which are only in
+    iCloud are downloaded if their size is the same, after calling on_download with the
+    path in the source directory. Without it, their state is unknown.
     """
     entries: list[Entry] = []
     problems: list[Problem] = []
@@ -151,14 +155,16 @@ def compare(source: Path, target: Path) -> tuple[list[Entry], list[Problem]]:
             continue
         other = target / path.name
         try:
-            decision = decide(inspect(path, other))
+            decision = decide(inspect(path, other, on_download=on_download))
         except OSError as e:
             problems.append(Problem(path, str(e)))
             continue
         if isinstance(decision, str):
             problems.append(Problem(path, decision))
         elif decision is State.NESTED:
-            nested_entries, nested_problems = compare(path, other)
+            nested_entries, nested_problems = compare(
+                path, other, on_download=on_download
+            )
             entries.extend(nested_entries)
             problems.extend(nested_problems)
         else:
@@ -166,17 +172,35 @@ def compare(source: Path, target: Path) -> tuple[list[Entry], list[Problem]]:
     return entries, problems
 
 
-def inspect(path: Path, other: Path) -> Found:
+def inspect(
+    path: Path, other: Path, *, on_download: Callable[[Path], None] | None
+) -> Found:
     """Find out what's at both paths, reading the content only if both are files"""
     source, target = find_kind(path), find_kind(other)
+    comparable = source is target is Kind.FILE and same_size(path, other)
+    offloaded = comparable and (is_offloaded(path) or is_offloaded(other))
+    unread = offloaded and on_download is None
+    if offloaded and on_download:
+        on_download(path)
     return Found(
         source,
         target,
         locked=is_locked(path),
         orphan=target is Kind.NOTHING and find_obstacle(other) is not None,
         impostor=is_impostor(path),
-        same=source is target is Kind.FILE and filecmp.cmp(path, other, shallow=False),
+        same=comparable and not unread and filecmp.cmp(path, other, shallow=False),
+        unread=unread,
     )
+
+
+def same_size(path: Path, other: Path) -> bool:
+    """Tell if the files have the same size, without reading them"""
+    return path.lstat().st_size == other.lstat().st_size
+
+
+def is_offloaded(path: Path) -> bool:
+    """Tell if the content of the file is only in iCloud"""
+    return bool(path.lstat().st_flags & stat.SF_DATALESS)
 
 
 def find_kind(path: Path) -> Kind:

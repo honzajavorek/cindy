@@ -30,6 +30,7 @@ TARGET = Path("to/x.jpg")
         (Found(Kind.FILE, Kind.FILE, same=True), State.IDENTICAL),
         (Found(Kind.FILE, Kind.FILE, same=True, locked=True), State.IDENTICAL),
         (Found(Kind.FILE, Kind.FILE), State.DIFFERENT),
+        (Found(Kind.FILE, Kind.FILE, unread=True), State.UNKNOWN),
     ],
 )
 def test_decide(found: Found, expected: State) -> None:

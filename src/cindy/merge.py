@@ -28,7 +28,8 @@ class Found:
 
     Locked means that the source can't be moved. Orphan means that the target has only
     a companion of the file. Same means that both are files with the same content.
-    Impostor is named like a companion of another file, but isn't one.
+    Impostor is named like a companion of another file, but isn't one. Unread means that
+    both are files of the same size, but comparing them would need a download.
     """
 
     source: Kind
@@ -37,6 +38,7 @@ class Found:
     orphan: bool = False
     same: bool = False
     impostor: bool = False
+    unread: bool = False
 
 
 class State(Enum):
@@ -46,6 +48,7 @@ class State(Enum):
     IDENTICAL = auto()
     DIFFERENT = auto()
     NESTED = auto()
+    UNKNOWN = auto()
 
 
 def decide(found: Found) -> State | str:
@@ -57,6 +60,8 @@ def decide(found: Found) -> State | str:
         return State.NESTED
     if found.same:
         return State.IDENTICAL
+    if found.unread:
+        return State.UNKNOWN
     return find_problem(found) or (
         State.MISSING if found.target is Kind.NOTHING else State.DIFFERENT
     )
@@ -94,27 +99,32 @@ class Entry:
 class MergePlan:
     """What to do with the entries
 
-    Duplicates are files the target directory already has, byte for byte.
+    Duplicates are files the target directory already has, byte for byte. Unread are
+    those which can't be told from duplicates without a download.
     """
 
     moves: tuple[Move, ...]
     duplicates: tuple[Path, ...]
+    unread: tuple[Path, ...] = ()
 
 
 def plan_merge(entries: Iterable[Entry]) -> MergePlan:
     """Plan what to move and under what name, so that nothing is overwritten"""
     moves: list[Move] = []
     duplicates: list[Path] = []
+    unread: list[Path] = []
     for entry in entries:
         if entry.state is State.IDENTICAL:
             duplicates.append(entry.source)
+        elif entry.state is State.UNKNOWN:
+            unread.append(entry.source)
         elif entry.state is State.MISSING:
             moves.append(Move(entry.source, entry.target, "the same name"))
         else:
             target = number_path(entry.target, entry.siblings)
             reason = f"a new name, {entry.target.name} is a different file"
             moves.append(Move(entry.source, target, reason))
-    return MergePlan(tuple(moves), tuple(duplicates))
+    return MergePlan(tuple(moves), tuple(duplicates), tuple(unread))
 
 
 def number_path(path: Path, taken: Iterable[str]) -> Path:

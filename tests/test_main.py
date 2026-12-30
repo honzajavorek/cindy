@@ -68,6 +68,42 @@ def test_sorts_photos_by_date(tmp_path: Path, make_photo: MakePhoto) -> None:
     assert "using CreateDate 2024:05:01 10:00:00" in result.output
 
 
+def test_dry_run_changes_nothing(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("Screenshot 2025-02-11 at 16-43-08.jpg")
+    make_photo("undated.jpg")
+    before = set(tmp_path.rglob("*"))
+
+    result = run(str(tmp_path), "--dry-run")
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        f"Reading 3 files in {tmp_path.resolve()}",
+        "Skipping undated.jpg: no date taken",
+        (
+            "Would move Screenshot 2025-02-11 at 16-43-08.jpg to "
+            "screenshots/Screenshot 2025-02-11 at 16-43-08.jpg, using the file name"
+        ),
+        "Would move a.jpg to 2024-05-01/a.jpg, using CreateDate 2024:05:01 10:00:00",
+        "Dry run, nothing was moved",
+    ]
+    assert set(tmp_path.rglob("*")) == before
+
+
+def test_dry_run_finds_problems(tmp_path: Path, make_photo: MakePhoto) -> None:
+    make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
+    make_photo("b.jpg", CreateDate="2024:05:02 10:00:00")
+    (tmp_path / "2024-05-01").mkdir()
+    (tmp_path / "2024-05-01" / "a.jpg").write_text("taken")
+
+    result = run(str(tmp_path), "--dry-run")
+
+    assert result.exit_code == 1
+    assert "Problem with a.jpg: 2024-05-01/a.jpg already exists" in result.output
+    assert "Would" not in result.output
+    assert tree(tmp_path) == {"a.jpg", "b.jpg", "2024-05-01/a.jpg"}
+
+
 def test_separates_screenshots(tmp_path: Path, make_photo: MakePhoto) -> None:
     make_photo("a.jpg", CreateDate="2024:05:01 10:00:00")
     make_photo("marked.jpg", UserComment="Screenshot")

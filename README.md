@@ -18,6 +18,7 @@ $ uv tool install git+https://github.com/honzajavorek/cindy.git
 ## Usage
 
 ```bash
+$ cindy ~/Pictures/foto/unsorted --dry-run
 $ cindy ~/Pictures/foto/unsorted
 ```
 
@@ -37,6 +38,7 @@ What to expect:
 
 -   Cindy refuses to work outside of `/Users/honza/Code/cindy` and `/tmp`, unless the directory or any of its parents has `foto` in the name, in upper or lower case.
     Use `--force` or `-f` to sort another directory. You'll have to confirm it with Touch ID, which needs a Mac with Apple's command line tools (`xcode-select --install`).
+-   `--dry-run` reads the files and does the same checks, then lists every move and changes nothing.
 -   Cindy prints the full path of the directory once at the top, then lists files by paths relative to it.
 -   Logs and incomplete downloads of `cindy pull`, directories, links, hidden files (except for `._x.jpg` files, where macOS keeps metadata of `x.jpg` on some external drives), and photos or videos without a date (except screenshots, screen recordings, memes, chat files and recognized downloads) stay where they are.
 -   If any file can't be read, is locked in Finder, has an unreadable date, or would overwrite another one, Cindy lists the problems and moves nothing.
@@ -99,7 +101,8 @@ What to expect:
 -   Files are compared only if they have the same name and are in the same subdirectory.
 -   In the end, the first directory goes to the Trash as a whole, with the identical files and `.DS_Store` files in it. This needs macOS 15 or newer.
 -   Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
--   `--dry-run` does the same checks and comparisons, then lists every move, new name and identical file, and changes nothing.
+-   Files which are only in iCloud are downloaded for the comparison, but just those with the same name and size in both directories. Cindy says which. It can take long, that's up to iCloud.
+-   `--dry-run` does the same checks, then lists every move, new name and identical file, and changes nothing. It doesn't download files from iCloud, it lists those it can't compare without that.
 -   The rules about `foto` and `--force` apply to both directories.
 
 ### Pulling from Apple Photos
