@@ -1,7 +1,8 @@
-"""Sets dates of files"""
+"""Reads and sets dates of files"""
 
 import ctypes
 import os
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +30,14 @@ class Timespec(ctypes.Structure):
     """A time as the system takes it"""
 
     _fields_ = (("seconds", ctypes.c_long), ("nanoseconds", ctypes.c_long))
+
+
+def read_created(paths: Iterable[Path]) -> dict[Path, datetime]:
+    """Read when the files were created, in the time zone of the computer"""
+    return {
+        path: datetime.fromtimestamp(path.lstat().st_birthtime).astimezone()
+        for path in paths
+    }
 
 
 def set_dates(path: Path, date: datetime) -> None:

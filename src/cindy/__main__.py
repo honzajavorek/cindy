@@ -12,6 +12,7 @@ import click
 
 from cindy import photos
 from cindy.exiftool import read_metadata
+from cindy.filedates import read_created
 from cindy.folders import (
     compare,
     find_locked,
@@ -97,7 +98,8 @@ def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     undated, images = app_candidates(metadata)
     apps = read_apps(undated)
     creators = read_apps(images, attribute=CREATOR)
-    plan = plan_moves(metadata, apps=apps, creators=creators)
+    created = read_created(undated)
+    plan = plan_moves(metadata, apps=apps, creators=creators, created=created)
 
     for skip in skipped:
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")

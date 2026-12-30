@@ -20,7 +20,7 @@ from cindy.filedates import set_dates
 from cindy.places import ALLOWED_DIRS
 
 CREATED = datetime(2025, 9, 20, 12).astimezone()
-RANDOM = f"FileCreateDate {CREATED:%Y:%m:%d %H:%M:%S%:z}, there's no date taken"
+RANDOM = "the date created 2025-09-20 12:00:00, there's no date taken"
 
 
 def run(*args: str) -> Result:

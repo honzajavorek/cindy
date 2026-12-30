@@ -9,7 +9,8 @@ from itertools import batched
 from math import ceil
 from pathlib import Path
 
-# Don't add -fast2 to speed things up, it loses dates of videos
+# Don't add -fast2 to speed things up, it loses dates of videos. Don't add
+# FileCreateDate, exiftool starts another process for each file to get it
 TAGS = (
     "Error",
     "Warning",
@@ -19,7 +20,6 @@ TAGS = (
     "DateTimeOriginal",
     "UserComment",
     "FileModifyDate",
-    "FileCreateDate",
 )
 
 # Healthy files often have harmless warnings. Exiftool returns only the first warning

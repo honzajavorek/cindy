@@ -125,14 +125,15 @@ def plan_moves(
     *,
     apps: Mapping[Path, str] | None = None,
     creators: Mapping[Path, str] | None = None,
-    guess: bool = True,
+    created: Mapping[Path, datetime] | None = None,
     timezone: tzinfo | None = None,
 ) -> Plan:
     """Plan where to move files, based on their metadata
 
     Apps are names of the apps which saved the files, where known. Creators are IDs of
     the apps which saved them to Apple Photos, and matter only if apps don't decide.
-    Without guessing, undated files which nothing else places are skipped.
+    Created is when undated files were created, for those which nothing else places.
+    Without it, they are skipped.
     """
     apps = apps or {}
     creators = creators or {}
@@ -173,12 +174,9 @@ def plan_moves(
                 move_into(taken.day.isoformat(), path, taken.origin)
                 if taken
                 else move_undated(
-                    path,
-                    metadata,
-                    apps.get(path),
-                    creators.get(path, ""),
-                    guess=guess,
+                    path, metadata, apps.get(path), creators.get(path, "")
                 )
+                or (None if created is None else move_by_guess(path, metadata, created))
             )
         except ValueError as e:
             failures.append(Problem(path, str(e)))
@@ -195,7 +193,7 @@ def app_candidates(
     files: Mapping[Path, Mapping[str, str]],
 ) -> tuple[list[Path], list[Path]]:
     """List undated files, and images among them, whose saving app is worth checking"""
-    undated = [skip.path for skip in plan_moves(files, guess=False).skipped]
+    undated = [skip.path for skip in plan_moves(files).skipped]
     images = [path for path in undated if files[path]["MIMEType"].startswith("image/")]
     return undated, images
 
@@ -216,10 +214,8 @@ def move_undated(
     metadata: Mapping[str, str],
     app: str | None,
     creator: str,
-    *,
-    guess: bool,
 ) -> Move | None:
-    """Classify undated media by name or saving app, or by date created if guessing"""
+    """Classify undated media by name or saving app"""
     if metadata["MIMEType"].startswith("video/") and is_meme_name(path):
         return move_into(MEMES_DIR, path, "the file name")
     day = find_chat_day(path)
@@ -227,25 +223,32 @@ def move_undated(
         return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
 
     if app in CHAT_APPS:
-        directory = CHATS_DIR
-        evidence = f"a file saved by {app}"
-    elif creator in PHOTO_CREATORS:
+        return move_by_modified(CHATS_DIR, path, metadata, f"a file saved by {app}")
+    if creator in PHOTO_CREATORS:
         directory, source = PHOTO_CREATORS[creator]
-        evidence = f"a file saved by {source}"
-    elif not guess:
-        return None
-    elif metadata["MIMEType"] == "image/jpeg" and UUID4.fullmatch(path.stem):
-        directory = CHATS_DIR
-        evidence = "a JPEG with a UUIDv4 file name"
-    else:
-        created = metadata["FileCreateDate"]
-        day = parse_datetime(created).date()
-        return move_into(
-            f"{RANDOM_DIR}/{day.isoformat()}",
-            path,
-            f"FileCreateDate {created}, there's no date taken",
-        )
+        return move_by_modified(directory, path, metadata, f"a file saved by {source}")
+    return None
 
+
+def move_by_guess(
+    path: Path, metadata: Mapping[str, str], created: Mapping[Path, datetime]
+) -> Move:
+    """Move an undated file with no better evidence by its name or date created"""
+    if metadata["MIMEType"] == "image/jpeg" and UUID4.fullmatch(path.stem):
+        evidence = "a JPEG with a UUIDv4 file name"
+        return move_by_modified(CHATS_DIR, path, metadata, evidence)
+    date_created = created[path]
+    return move_into(
+        f"{RANDOM_DIR}/{date_created.date().isoformat()}",
+        path,
+        f"the date created {date_created:%Y-%m-%d %H:%M:%S}, there's no date taken",
+    )
+
+
+def move_by_modified(
+    directory: str, path: Path, metadata: Mapping[str, str], evidence: str
+) -> Move:
+    """Move a file to a subdirectory by the day it was modified"""
     modified = metadata["FileModifyDate"]
     day = parse_datetime(modified).date()
     return move_into(
