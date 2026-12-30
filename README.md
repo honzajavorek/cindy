@@ -84,6 +84,7 @@ This can download offloaded files of the same size, including renamed ones.
 ### Merging directories
 
 ```bash
+$ cindy merge ~/Pictures/foto/from-phone ~/Pictures/foto/albums --dry-run
 $ cindy merge ~/Pictures/foto/from-phone ~/Pictures/foto/albums
 ```
 
@@ -97,6 +98,7 @@ What to expect:
 -   Files are compared only if they have the same name and are in the same subdirectory.
 -   In the end, the first directory goes to the Trash as a whole, with the identical files and `.DS_Store` files in it. This needs macOS 15 or newer.
 -   Cindy looks for problems first, e.g. a link in a subdirectory which is in both, a file named as a directory, or something locked in Finder, then lists them and moves nothing.
+-   `--dry-run` does the same checks and comparisons, then lists every move, new name and identical file, and changes nothing.
 -   The rules about `foto` and `--force` apply to both directories.
 
 ### Pulling from Apple Photos

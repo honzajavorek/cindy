@@ -28,7 +28,7 @@ from cindy.folders import (
     skip_reason,
 )
 from cindy.journal import Journal, open_journal
-from cindy.merge import IMPOSTOR, companion_path, plan_merge
+from cindy.merge import IMPOSTOR, MergePlan, companion_path, plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, plan_moves
 from cindy.pull import (
@@ -122,7 +122,8 @@ def sort(images_dir: Path, *, force: bool) -> None:
     is_flag=True,
     help="Merge directories which aren't allowed, after confirming it with Touch ID.",
 )
-def merge(source: Path, target: Path, *, force: bool) -> None:
+@click.option("--dry-run", is_flag=True, help="Only show what would be done.")
+def merge(source: Path, target: Path, *, force: bool, dry_run: bool) -> None:
     """Move everything from SOURCE to TARGET, including subdirectories
 
     Subdirectories which are in both are merged, too. If TARGET already has a file of
@@ -151,6 +152,9 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
             click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
         raise click.ClickException("Nothing was moved")
     plan = plan_merge(entries)
+    if dry_run:
+        report_merge(source, target, plan)
+        return
 
     with all_or_nothing() as transaction:
         for move in plan.moves:
@@ -404,6 +408,19 @@ def report_dry_run(plans: Sequence[Sequence[Download]]) -> None:
             f", {format_size(size)}, taken from {first:%Y-%m-%d} to {last:%Y-%m-%d}"
         )
     click.echo(summary)
+
+
+def report_merge(source: Path, target: Path, plan: MergePlan) -> None:
+    """Say what the merge would do"""
+    for move in plan.moves:
+        name = move.source.relative_to(source)
+        new_name = move.target.relative_to(target)
+        click.echo(f"Would move {name} to {new_name}, using {move.reason}")
+    for path in plan.duplicates:
+        name = path.relative_to(source)
+        click.echo(f"Would trash {name}, the target has the same file")
+    click.echo(f"Would move {source} to the Trash")
+    click.echo("Dry run, nothing was moved")
 
 
 def trash_rest(source: Path, duplicates: Sequence[Path]) -> None:

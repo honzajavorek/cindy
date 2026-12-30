@@ -106,6 +106,45 @@ def test_merges_directories(source: Path, target: Path, trashed: Path) -> None:
     assert "Trashing same.jpg, the target has the same file\n" in result.output
 
 
+def test_dry_run_changes_nothing(source: Path, target: Path, trashed: Path) -> None:
+    write(
+        source,
+        {"new.jpg": "new", "both/x.jpg": "from", "both/same.jpg": "same"},
+    )
+    write(target, {"both/x.jpg": "to", "both/same.jpg": "same"})
+    before = read(source), read(target)
+
+    result = run(source, target, "--dry-run")
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        f"Merging {source} into {target}",
+        (
+            "Would move both/x.jpg to both/x (2).jpg, "
+            "using a new name, x.jpg is a different file"
+        ),
+        "Would move new.jpg to new.jpg, using the same name",
+        "Would trash both/same.jpg, the target has the same file",
+        f"Would move {source} to the Trash",
+        "Dry run, nothing was moved",
+    ]
+    assert (read(source), read(target)) == before
+    assert not read(trashed)
+
+
+def test_dry_run_finds_problems(source: Path, target: Path) -> None:
+    write(source, {"new.jpg": "new", "x": "file"})
+    write(target, {"x/y.jpg": "y"})
+
+    result = run(source, target, "--dry-run")
+
+    assert result.exit_code == 1
+    assert f"Problem with {source / 'x'}: not the same kind" in result.output
+    assert "Would" not in result.output
+    assert read(source) == {"new.jpg": "new", "x": "file"}
+    assert read(target) == {"x/y.jpg": "y"}
+
+
 def test_renamed_file_is_the_very_same_file(source: Path, target: Path) -> None:
     write(source, {"x.jpg": "from"})
     write(target, {"x.jpg": "to"})
