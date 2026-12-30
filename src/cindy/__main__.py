@@ -1,8 +1,9 @@
 """Command line interface"""
 
 import os
+import stat
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -14,12 +15,17 @@ from cindy.exiftool import read_metadata
 from cindy.folders import (
     compare,
     find_locked,
+    find_match,
     find_obstacle,
     find_overlap,
     is_companion,
     is_impostor,
     is_locked,
     list_leftovers,
+    merge_problem,
+    prevent_downloads,
+    scan_collection,
+    skip_reason,
 )
 from cindy.journal import Journal, open_journal
 from cindy.merge import IMPOSTOR, companion_path, plan_merge
@@ -31,13 +37,12 @@ from cindy.pull import (
     describe,
     find_cutoff,
     format_size,
-    is_log_name,
-    is_temporary_name,
     plan_items,
     sort_oldest_first,
 )
 from cindy.pulling import download_items, trash_leftovers, trash_pulled
 from cindy.quarantine import read_apps
+from cindy.todo import File, Match, candidates, index_files, summary
 from cindy.touchid import NotConfirmedError, confirm
 from cindy.transaction import Transaction
 from cindy.trash import TrashError, check_trash, move_to_trash
@@ -55,7 +60,7 @@ class DefaultGroup(click.Group):
 
 @click.group(cls=DefaultGroup)
 def main() -> None:
-    """Sort photos to directories, merge directories, or pull from Apple Photos
+    """Sort photos, check a collection, merge directories, or pull from Apple Photos
 
     Sorting is the default, so "cindy DIRECTORY" is the same as "cindy sort DIRECTORY".
     """
@@ -134,7 +139,7 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
         check_trash()
     except TrashError as e:
         raise click.ClickException(str(e)) from e
-    overlap = find_overlap(source, target)
+    overlap = merge_problem(source, target)
     if overlap:
         raise click.ClickException(f"{overlap}. Nothing was moved")
 
@@ -157,6 +162,111 @@ def merge(source: Path, target: Path, *, force: bool) -> None:
         # The last step, there's no way back from it
         trash_rest(source, plan.duplicates)
     click.echo(f"Moved {source} to the Trash")
+
+
+@main.command()
+@click.argument("salad", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument(
+    "collection", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.option(
+    "-f",
+    "--force",
+    is_flag=True,
+    help="Use a SALAD outside the allowed directories, after confirming with Touch ID.",
+)
+@click.option("--dry-run", is_flag=True, help="Compare files without moving them.")
+@click.option(
+    "--compare-bytes",
+    is_flag=True,
+    help="Download offloaded candidates of the same size and compare their bytes.",
+)
+def todo(
+    salad: Path, collection: Path, *, force: bool, dry_run: bool, compare_bytes: bool
+) -> None:
+    """Separate files in SALAD into done and todo using copies in COLLECTION
+
+    Check files at the top level of SALAD against the whole collection.
+    Local copies must match byte for byte. Offloaded files can match by
+    name and size alone, unless you use --compare-bytes.
+    """
+    check_place(salad, "sort", force=force)
+    outputs = (salad / "done", salad / "todo")
+    try:
+        check_roots(salad, collection)
+        inventory = scan_collection(collection)
+        with nullcontext() if compare_bytes else prevent_downloads():
+            moves = plan_todo(salad, collection, inventory, compare_bytes=compare_bytes)
+            check_outputs(salad, outputs, moves)
+    except OSError as e:
+        raise click.ClickException(f"{e}. Nothing was moved") from e
+
+    if not dry_run:
+        with all_or_nothing() as transaction:
+            for directory in outputs:
+                transaction.make_directory(directory)
+            for move in moves:
+                transaction.move(move)
+            transaction.check_stopped()
+
+
+def check_roots(salad: Path, collection: Path) -> None:
+    """Require two separate directories, neither a link"""
+    for root in (salad, collection):
+        if not stat.S_ISDIR(root.lstat().st_mode):
+            raise OSError(f"{root} must be a real directory")
+    overlap = find_overlap(salad, collection)
+    if overlap:
+        raise OSError(overlap)
+
+
+def check_outputs(salad: Path, outputs: Sequence[Path], moves: Sequence[Move]) -> None:
+    """Check both output directories even if one of them will be empty"""
+    for directory in (salad, *outputs):
+        if not os.path.lexists(directory):
+            continue
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise OSError(f"{directory} must be a real directory")
+        if is_locked(directory):
+            raise OSError(f"{directory} is locked or not writable")
+    conflicts = find_conflicts(moves)
+    if conflicts:
+        raise OSError("\n".join(f"{p.path}: {p.reason}" for p in conflicts))
+
+
+def plan_todo(
+    salad: Path, collection: Path, inventory: Sequence[File], *, compare_bytes: bool
+) -> list[Move]:
+    """Show the evidence for each match and plan all moves before making any"""
+    paths, skipped = list_files(salad)
+    for skip in skipped:
+        click.echo(f"Skipping {skip.path.name}: {skip.reason}")
+    if not compare_bytes and any(file.offloaded for file in inventory):
+        click.echo(
+            "Warning: offloaded files can match by name and size alone. "
+            "Different files can have the same name and size.",
+            err=True,
+        )
+    index = index_files(inventory)
+    moves = []
+    matches: list[Match | None] = []
+    for path in paths:
+        source = File(path, path.lstat().st_size, offloaded=False)
+        choices = candidates(
+            source, index.get(source.size, ()), compare_bytes=compare_bytes
+        )
+        match = find_match(source, choices, compare_bytes=compare_bytes)
+        matches.append(match)
+        if match:
+            evidence = "bytes" if match.by_bytes else "metadata"
+            reason = f"{match.path.relative_to(collection)} (same by {evidence})"
+            click.echo(f"Done: {path.name} matches {reason}")
+            moves.append(Move(path, salad / "done" / path.name, reason))
+        else:
+            click.echo(f"Todo: {path.name}")
+            moves.append(Move(path, salad / "todo" / path.name, "no match"))
+    click.echo(summary(matches))
+    return moves
 
 
 @main.command()
@@ -359,18 +469,9 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
         if is_companion(path):
             # Goes where its file goes
             continue
-        # E.g. .DS_Store, or .localized, which is empty and exiftool fails on it
-        if path.name.startswith("."):
-            skipped.append(Problem(path, "hidden"))
-        elif path.is_symlink():
-            # Relative links would stop working
-            skipped.append(Problem(path, "a link"))
-        elif not path.is_file():
-            skipped.append(Problem(path, "not a file"))
-        elif is_temporary_name(path.name):
-            skipped.append(Problem(path, "an incomplete download of cindy pull"))
-        elif is_log_name(path.name):
-            skipped.append(Problem(path, "a log of cindy pull"))
+        reason = skip_reason(path, path.lstat().st_mode)
+        if reason:
+            skipped.append(Problem(path, reason))
         else:
             files.append(path)
     return files, skipped
@@ -388,11 +489,11 @@ def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
 
 def find_conflict(move: Move) -> str | None:
     """Explain why the move can't be done, or return None if it can"""
-    if is_locked(move.source):
-        return "locked"
     companion = companion_path(move.source)
-    if is_impostor(companion):
+    if os.path.lexists(companion) and is_impostor(companion):
         return f"{companion.name} is {IMPOSTOR}"
+    if is_locked(move.source) or (os.path.lexists(companion) and is_locked(companion)):
+        return "locked"
     base = move.source.parent
     target = move.target.relative_to(base)
     # Outermost first, leaving out the last one, which is the base itself

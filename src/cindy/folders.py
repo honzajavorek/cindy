@@ -1,13 +1,17 @@
 """Compares directories to be merged"""
 
+import ctypes
 import filecmp
 import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from cindy.merge import Entry, Found, Kind, State, companion_path, decide
 from cindy.plan import Problem
+from cindy.pull import is_log_name, is_temporary_name
+from cindy.todo import File, Match
 
 # Only remembers how Finder shows the directory
 FINDER_FILE = ".DS_Store"
@@ -20,7 +24,7 @@ LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_AP
 
 
 def find_overlap(source: Path, target: Path) -> str | None:
-    """Explain why the directories can't be merged, or return None if they can
+    """Explain how the directories overlap, or return None if they're separate
 
     Asks the file system, because paths can differ in case and still be the same.
     """
@@ -31,9 +35,98 @@ def find_overlap(source: Path, target: Path) -> str | None:
         return f"{target} is inside {source}"
     if any(parent.samefile(target) for parent in source.parents):
         return f"{source} is inside {target}"
+    return None
+
+
+def merge_problem(source: Path, target: Path) -> str | None:
+    """Check for separate directories on the same disk"""
+    overlap = find_overlap(source, target)
+    if overlap:
+        return overlap
     if source.stat().st_dev != target.stat().st_dev:
         # Copying would lose some metadata, e.g. the date of creation or Finder tags
         return "Each is on a different disk, and Cindy only moves files, never copies"
+    return None
+
+
+def skip_reason(path: Path, mode: int) -> str | None:
+    """Explain why sort and todo leave an entry alone"""
+    if path.name.startswith("."):
+        return "hidden"
+    if stat.S_ISLNK(mode):
+        return "a link"
+    if not stat.S_ISREG(mode):
+        return "not a file"
+    if is_temporary_name(path.name):
+        return "an incomplete download of cindy pull"
+    if is_log_name(path.name):
+        return "a log of cindy pull"
+    return None
+
+
+def scan_collection(root: Path) -> list[File]:
+    """Inventory the visible files without opening them or following links"""
+    files = []
+    pending = [root]
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            if path.name.startswith("."):
+                continue
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(path)
+            elif not skip_reason(path, info.st_mode):
+                files.append(
+                    File(path, info.st_size, bool(info.st_flags & stat.SF_DATALESS))
+                )
+    return files
+
+
+# sys/resource.h, for the current thread only
+MATERIALIZE_DATALESS_FILES = 3
+THREAD = 1
+OFF = 1
+
+
+@contextmanager
+def prevent_downloads() -> Iterator[None]:
+    """Keep macOS from downloading a file evicted after the inventory"""
+    libc = ctypes.CDLL(None, use_errno=True)
+    previous = libc.getiopolicy_np(MATERIALIZE_DATALESS_FILES, THREAD)
+    if previous == -1:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+    def set_policy(policy: int) -> None:
+        if libc.setiopolicy_np(MATERIALIZE_DATALESS_FILES, THREAD, policy):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    set_policy(OFF)
+    try:
+        yield
+    finally:
+        set_policy(previous)
+
+
+def same_bytes(source: Path, other: Path) -> bool:
+    """Compare even large videos with bounded memory"""
+    with source.open("rb") as left, other.open("rb") as right:
+        while chunk := left.read(1024 * 1024):
+            if chunk != right.read(len(chunk)):
+                return False
+        return not right.read(1)
+
+
+def find_match(
+    source: File, choices: Sequence[Match], *, compare_bytes: bool
+) -> Match | None:
+    """Check candidates in order, with downloads disabled by the caller by default"""
+    for choice in choices:
+        if not choice.by_bytes and not compare_bytes:
+            return choice
+        if same_bytes(source.path, choice.path):
+            return Match(choice.path, by_bytes=True)
     return None
 
 

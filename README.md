@@ -55,6 +55,32 @@ It only renames files, so this takes no extra space on the disk. Empty directori
 If Cindy can't even do that, e.g. because of a power cut, no file is lost. Run the same command again to finish.
 Pulling from Apple Photos is all or nothing for each item instead, see below.
 
+### Finding files already in a collection
+
+```bash
+$ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums --dry-run
+$ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums
+$ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums --compare-bytes
+```
+
+Cindy checks each file at the top level of the first directory against the whole collection, even on another disk.
+It moves matches into `done` and the rest into `todo` in the first directory, leaving the collection alone.
+It creates both directories if needed and skips their contents on later runs.
+The same location rules and `--force` apply to the first directory as for sorting.
+The two directories must be separate.
+Cindy skips hidden files, links, special files, pull logs and incomplete downloads, and moves macOS companions with their files.
+
+For local files, Cindy checks the bytes of files of the same size, so it can find renamed copies.
+It prefers these matches and shows the path in the collection with `(same by bytes)`.
+For offloaded files, Cindy warns you and uses the name and size without downloading the file.
+It ignores case, Unicode normalization, Cindy's numbering and the `(burst)` marker.
+The extension and `(edited)` marker still count.
+Different files can match this way, so check the ones marked `(same by metadata)`.
+
+Use `--compare-bytes` to require identical bytes for every match.
+This can download offloaded files of the same size, including renamed ones.
+`--dry-run` does the comparisons, including any requested downloads, without moving files or creating directories.
+
 ### Merging directories
 
 ```bash
@@ -109,7 +135,7 @@ What to expect:
 
 Cindy never lets free space drop to 1 GB, neither on the disk with the directory, nor on the one with the Photos library. When there's not enough, it stops downloading and offers to trash what's done. So a large old library is best pulled to an external drive, raising `--since-days-ago` step by step, so that each round ends with trashing. The photos stay in Recently Deleted for about 30 days, which leaves time to compare them with other copies.
 
-To sort a directory called `merge`, `pull` or `sort`, use `cindy ./merge`.
+To sort a directory called `merge`, `pull`, `sort` or `todo`, use `cindy ./merge` or the corresponding path.
 
 ## Development
 
