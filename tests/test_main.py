@@ -764,3 +764,59 @@ def test_leaves_incomplete_downloads_of_pulls(
     assert result.exit_code == 0, result.output
     assert f"Skipping {name}: an incomplete download of cindy pull" in result.output
     assert tree(tmp_path) == {name}
+
+
+def test_sorts_undated_imports_by_creator_or_uuid(
+    tmp_path: Path, make_photo: MakePhoto
+) -> None:
+    safari = "abcdef01-2345-4678-9abc-0123456789ab.jpg"
+    anonymous = "abcdef02-2345-4678-9abc-0123456789ab.jpg"
+    modified = datetime(2025, 9, 18, 12).astimezone().timestamp()
+    for name, creator in [
+        (safari, "com.apple.mobilesafari"),
+        ("one.jpg", "net.whatsapp.WhatsApp"),
+        ("two.jpg", "com.facebook.Messenger"),
+        ("three.jpg", "ph.telegra.Telegraph"),
+        ("four.jpg", "org.whispersystems.signal"),
+        ("other.jpg", "com.apple.mobilesafari.extra"),
+        ("fallback.jpg", "example.unknown"),
+        (anonymous, None),
+    ]:
+        path = make_photo(name)
+        if creator:
+            subprocess.run(  # noqa: S603
+                [
+                    "/usr/bin/xattr",
+                    "-w",
+                    "com.apple.assetsd.creatorBundleID",
+                    creator,
+                    str(path),
+                ],
+                check=True,
+            )
+        app = "Signal" if name == "fallback.jpg" else "sharingd"
+        subprocess.run(  # noqa: S603
+            [
+                "/usr/bin/xattr",
+                "-w",
+                "com.apple.quarantine",
+                f"0081;68cb0f21;{app};",
+                str(path),
+            ],
+            check=True,
+        )
+        os.utime(path, (modified, modified))
+
+    result = run(str(tmp_path))
+
+    assert result.exit_code == 0
+    assert tree(tmp_path) == {
+        f"downloads/2025-09-18/{safari}",
+        f"chats/2025-09-18/{anonymous}",
+        "chats/2025-09-18/one.jpg",
+        "chats/2025-09-18/two.jpg",
+        "chats/2025-09-18/three.jpg",
+        "chats/2025-09-18/four.jpg",
+        "chats/2025-09-18/fallback.jpg",
+        "other.jpg",
+    }

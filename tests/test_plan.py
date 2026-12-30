@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from cindy.plan import Move, Plan, Problem, plan_moves
+from cindy.plan import Move, Plan, Problem, app_candidates, plan_moves
 
 PHOTO = {"MIMEType": "image/jpeg", "CreateDate": "2024:05:01 10:00:00"}
 
@@ -468,3 +468,52 @@ def test_chat_file_with_bad_date_modified_is_a_problem() -> None:
     plan = plan_moves({path: metadata}, apps={path: "Signal"})
 
     assert plan.failures == (Problem(path, "Could not parse date 'yesterday'"),)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "abcdef01-2345-4678-9abc-0123456789ab.jpg",
+        "ABCDEF01-2345-4678-9ABC-0123456789AB.JPG",
+    ],
+)
+def test_uuid_jpeg_uses_modified_day_only_when_undated(name: str) -> None:
+    path = Path(name)
+    metadata = {"MIMEType": "image/jpeg", "FileModifyDate": "2025:09:18 00:30:00+02:00"}
+    plan = plan_moves({path: metadata})
+    assert [move.target for move in plan.moves] == [Path("chats/2025-09-18") / name]
+    dated = plan_moves({path: PHOTO})
+    assert [move.target for move in dated.moves] == [Path("2024-05-01") / name]
+
+
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [
+        ("abcdef01-2345-1678-9abc-0123456789ab.jpg", "image/jpeg"),
+        ("abcdef01-2345-4678-1abc-0123456789ab.jpg", "image/jpeg"),
+        ("abcdef01-2345-4678-9abc-0123456789ab-edited.jpg", "image/jpeg"),
+        ("abcdef01-2345-4678-9abc-0123456789ab.png", "image/png"),
+    ],
+)
+def test_other_uuid_like_files_stay_put(name: str, mime: str) -> None:
+    path = Path(name)
+    assert plan_moves({path: {"MIMEType": mime}}).skipped == (
+        Problem(path, "no date taken"),
+    )
+
+
+def test_app_candidates_include_uuid_before_guessing() -> None:
+    photo = Path("abcdef01-2345-4678-9abc-0123456789ab.jpg")
+    video = Path("clip.mov")
+    files = {
+        photo: {"MIMEType": "image/jpeg"},
+        video: {"MIMEType": "video/quicktime"},
+        Path("dated.jpg"): PHOTO,
+    }
+    assert app_candidates(files) == ([photo, video], [photo])
+
+
+def test_uuid_with_invalid_modified_date_is_a_problem() -> None:
+    photo = Path("abcdef01-2345-4678-9abc-0123456789ab.jpg")
+    plan = plan_moves({photo: {"MIMEType": "image/jpeg", "FileModifyDate": "invalid"}})
+    assert [failure.path for failure in plan.failures] == [photo]

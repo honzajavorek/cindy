@@ -12,6 +12,7 @@ SCREENSHOTS_DIR = "screenshots"
 RECORDINGS_DIR = "recordings"
 MEMES_DIR = "memes"
 CHATS_DIR = "chats"
+DOWNLOADS_DIR = "downloads"
 AUDIO_DIR = "audio"
 PDFS_DIR = "pdfs"
 FILES_DIR = "files"
@@ -64,6 +65,18 @@ DOWNLOADED_VIDEO_ID = re.compile(r"\[(?:[A-Za-z0-9_-]{11}|[0-9]+)\]$")
 # As macOS notes them, when they save a file
 CHAT_APPS = frozenset({"Signal", "Telegram"})
 
+PHOTO_CREATORS = {
+    "com.apple.mobilesafari": (DOWNLOADS_DIR, "Safari"),
+    "ph.telegra.Telegraph": (CHATS_DIR, "Telegram"),
+    "net.whatsapp.WhatsApp": (CHATS_DIR, "WhatsApp"),
+    "org.whispersystems.signal": (CHATS_DIR, "Signal"),
+    "com.facebook.Messenger": (CHATS_DIR, "Facebook Messenger"),
+}
+UUID4 = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
+
 # Files saved from chat apps, named by when they were sent or saved
 CHAT_NAMES = (
     # Telegram
@@ -110,6 +123,8 @@ def plan_moves(
     files: Mapping[Path, Mapping[str, str]],
     *,
     apps: Mapping[Path, str] | None = None,
+    creators: Mapping[Path, str] | None = None,
+    infer_uuid: bool = True,
     timezone: tzinfo | None = None,
 ) -> Plan:
     """Plan where to move files, based on their metadata
@@ -117,6 +132,7 @@ def plan_moves(
     Apps are names of the apps which saved the files, where known.
     """
     apps = apps or {}
+    creators = creators or {}
     moves: list[Move] = []
     skipped: list[Problem] = []
     failures: list[Problem] = []
@@ -153,7 +169,13 @@ def plan_moves(
             move = (
                 move_into(taken.day.isoformat(), path, taken.origin)
                 if taken
-                else move_undated(path, kind, metadata, apps.get(path))
+                else move_undated(
+                    path,
+                    metadata,
+                    apps.get(path),
+                    creators.get(path, ""),
+                    infer_uuid=infer_uuid,
+                )
             )
         except ValueError as e:
             failures.append(Problem(path, str(e)))
@@ -164,6 +186,15 @@ def plan_moves(
             skipped.append(Problem(path, "no date taken"))
 
     return Plan(tuple(moves), tuple(skipped), tuple(failures))
+
+
+def app_candidates(
+    files: Mapping[Path, Mapping[str, str]],
+) -> tuple[list[Path], list[Path]]:
+    """Check the saving app before guessing from a UUID file name"""
+    undated = [skip.path for skip in plan_moves(files, infer_uuid=False).skipped]
+    images = [path for path in undated if files[path]["MIMEType"].startswith("image/")]
+    return undated, images
 
 
 def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | None:
@@ -178,25 +209,43 @@ def move_by_name(path: Path, kind: str, metadata: Mapping[str, str]) -> Move | N
 
 
 def move_undated(
-    path: Path, kind: str, metadata: Mapping[str, str], app: str | None
+    path: Path,
+    metadata: Mapping[str, str],
+    app: str | None,
+    creator: str,
+    *,
+    infer_uuid: bool,
 ) -> Move | None:
-    """Move a meme or a file from a chat app, which have no date taken"""
-    if kind == "video" and is_meme_name(path):
+    """Classify undated media by name or saving app"""
+    if metadata["MIMEType"].startswith("video/") and is_meme_name(path):
         return move_into(MEMES_DIR, path, "the file name")
     day = find_chat_day(path)
     if day:
-        return move_into_chats(day, path, "the file name")
-    if app in CHAT_APPS:
-        # Roughly when the file was sent or saved
-        modified = metadata["FileModifyDate"]
-        reason = f"FileModifyDate {modified} of a file saved by {app}"
-        return move_into_chats(parse_datetime(modified).date(), path, reason)
-    return None
+        return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, "the file name")
 
+    if creator in PHOTO_CREATORS:
+        directory, source = PHOTO_CREATORS[creator]
+        evidence = f"a file saved by {source}"
+    elif app in CHAT_APPS:
+        directory = CHATS_DIR
+        evidence = f"a file saved by {app}"
+    elif (
+        infer_uuid
+        and metadata["MIMEType"] == "image/jpeg"
+        and UUID4.fullmatch(path.stem)
+    ):
+        directory = CHATS_DIR
+        evidence = "a JPEG with a UUIDv4 file name"
+    else:
+        return None
 
-def move_into_chats(day: date, path: Path, reason: str) -> Move:
-    """Move the file to the directory of chats from the day"""
-    return move_into(f"{CHATS_DIR}/{day.isoformat()}", path, reason)
+    modified = metadata["FileModifyDate"]
+    day = parse_datetime(modified).date()
+    return move_into(
+        f"{directory}/{day.isoformat()}",
+        path,
+        f"FileModifyDate {modified} of {evidence}",
+    )
 
 
 def find_chat_day(path: Path) -> date | None:

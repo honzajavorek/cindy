@@ -30,7 +30,7 @@ from cindy.folders import (
 from cindy.journal import Journal, open_journal
 from cindy.merge import IMPOSTOR, MergePlan, companion_path, plan_merge
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
-from cindy.plan import Move, Problem, plan_moves
+from cindy.plan import Move, Problem, app_candidates, plan_moves
 from cindy.pull import (
     Download,
     count_items,
@@ -41,7 +41,7 @@ from cindy.pull import (
     sort_oldest_first,
 )
 from cindy.pulling import download_items, trash_leftovers, trash_pulled
-from cindy.quarantine import read_apps
+from cindy.quarantine import CREATOR, read_apps
 from cindy.todo import File, Match, candidates, index_files, summary
 from cindy.touchid import NotConfirmedError, confirm
 from cindy.transaction import Transaction
@@ -91,9 +91,10 @@ def sort(images_dir: Path, *, force: bool) -> None:
     files, skipped = list_files(images_dir)
     click.echo(f"Reading {len(files)} files in {images_dir.resolve()}")
     metadata = read_metadata(files)
-    # Skipped are undated files, and only for those the app which saved them matters
-    apps = read_apps([skip.path for skip in plan_moves(metadata).skipped])
-    plan = plan_moves(metadata, apps=apps)
+    undated, images = app_candidates(metadata)
+    apps = read_apps(undated)
+    creators = read_apps(images, attribute=CREATOR)
+    plan = plan_moves(metadata, apps=apps, creators=creators)
 
     for skip in (*skipped, *plan.skipped):
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")
