@@ -40,3 +40,11 @@ func dateTaken(_ asset: PHAsset) -> Date {
 let dateFormat = Date.ISO8601FormatStyle()
 func emitItem(_ asset: PHAsset) { print(asset.localIdentifier) }
 func emit(_ summary: [String: Any]) { print(summary["older"] as! Int) }
+func downloadResource(_ job: Job, from asset: PHAsset, library: String, downloads: Downloads)
+    -> Outcome
+{
+    fatalError("started reading resources")
+}
+func moveToRecentlyDeleted(_ targets: [PHAsset]) {
+    fatalError("started deleting")
+}

@@ -551,23 +551,18 @@ def test_favorites_stay_in_photos(tmp_path: Path) -> None:
     selection = source[
         source.index("func list(since:") : source.index("final class Downloads")
     ]
-    # Stop at the first resource read and before constructing deletion targets.
     download_check = source[
-        source.index("func download(_ job:") : source.index(
-            "    let resources = PHAssetResource", source.index("func download(_ job:")
-        )
+        source.index("func download(_ job:") : source.index("func downloadResource(")
     ]
     trash_check = source[
-        source.index("func trash()") : source.index("    let targets =")
+        source.index("func trash()") : source.index("func moveToRecentlyDeleted(")
     ]
     script = tmp_path / "main.swift"
     script.write_text(
         Path(__file__).with_name("fake_photos.swift").read_text()
         + selection
         + download_check
-        + '    fatalError("started reading resources")\n}\n'
         + trash_check
-        + '    fatalError("started deleting")\n}\n'
         + """
 switch CommandLine.arguments[1] {
 case "list": list(since: Date(timeIntervalSince1970: 50))

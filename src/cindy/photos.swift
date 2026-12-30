@@ -632,6 +632,12 @@ func download(_ job: Job, library: String, downloads: Downloads) -> Outcome {
     guard !asset.isFavorite else {
         return .failed("now a favorite")
     }
+    return downloadResource(job, from: asset, library: library, downloads: downloads)
+}
+
+func downloadResource(_ job: Job, from asset: PHAsset, library: String, downloads: Downloads)
+    -> Outcome
+{
     let resources = PHAssetResource.assetResources(for: asset)
     guard resources.indices.contains(job.index) else {
         return .failed("the file changed in the library")
@@ -728,6 +734,10 @@ func trash() {
     let targets = assets(found).filter {
         $0.representsBurst || $0.burstIdentifier.map(covered.contains) != true
     }
+    moveToRecentlyDeleted(targets)
+}
+
+func moveToRecentlyDeleted(_ targets: [PHAsset]) {
     do {
         // macOS asks the user, and moves the items to Recently Deleted
         try PHPhotoLibrary.shared().performChangesAndWait {
