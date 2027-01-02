@@ -6,4 +6,4 @@
 
 ## Proposed fix
 
-Check what macOS does on both file systems. If the companion stays, move it to the Trash in `trash_emptied()` in `src/cindy/__main__.py`, if `is_companion()` says it is one.
+Check what macOS does on both file systems. If the companion stays, ask `is_companion()` in `trash_emptied()` in `src/cindy/__main__.py` before trashing the directory, as it says no once its owner is gone, and move the companion to the Trash too.
