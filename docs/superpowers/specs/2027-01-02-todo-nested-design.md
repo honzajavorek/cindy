@@ -35,7 +35,8 @@ SALAD/trip/raw/c.jpg  (missing)         SALAD/todo/trip/raw/c.jpg
   macOS companions (`._x`) move with their files.
 - Ask macOS which directories are packages, at most in one process per run.
   Ordinary directories can have a dot in the name, so the name can't decide it.
-- COLLECTION is still scanned as before, skipping such entries.
+- COLLECTION is still scanned as before. It skips hidden files, links, special
+  files, pull logs and partial downloads, but looks inside packages.
 - If a salad file is only in iCloud, it matches by name and size, even with a local
   candidate, and is marked `(same by metadata)`. It used to stop the whole run.
   With `--compare-bytes`, download it and compare the bytes. Warn about matching
