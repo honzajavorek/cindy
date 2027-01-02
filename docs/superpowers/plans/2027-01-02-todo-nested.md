@@ -1,6 +1,6 @@
 # Nested todo implementation plan
 
-**Status:** Waiting for approval
+**Status:** Approved, not started
 
 > For agentic workers, use superpowers:subagent-driven-development. Track each checkbox.
 
