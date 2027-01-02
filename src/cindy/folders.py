@@ -65,9 +65,13 @@ def skip_reason(path: Path, mode: int) -> str | None:
     return None
 
 
-def scan_collection(root: Path) -> list[File]:
-    """Inventory the visible files without opening them or following links"""
+def scan_collection(root: Path) -> tuple[list[File], list[Path]]:
+    """Inventory the visible files without opening them or following links
+
+    Returns also the directories inside of the root which were scanned.
+    """
     files = []
+    directories = []
     pending = [root]
     while pending:
         for path in sorted(pending.pop().iterdir()):
@@ -76,9 +80,10 @@ def scan_collection(root: Path) -> list[File]:
             info = path.lstat()
             if stat.S_ISDIR(info.st_mode):
                 pending.append(path)
+                directories.append(path)
             elif not skip_reason(path, info.st_mode):
                 files.append(File(path, info.st_size, is_offloaded(info)))
-    return files
+    return files, directories
 
 
 @dataclass(frozen=True, slots=True)

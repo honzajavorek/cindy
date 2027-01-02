@@ -219,14 +219,18 @@ def todo(
     Offloaded files can match by name and size alone, unless you use --compare-bytes.
 
     Emptied directories go to the Trash. Anything unexpected in SALAD, such as
-    hidden files, links or packages, stops it before anything is moved.
+    hidden files, links or packages, stops it before anything is moved, and so does
+    a package in COLLECTION.
     """
     check_place(salad, "sort", force=force)
     outputs = (salad / "done", salad / "todo")
     try:
         check_roots(salad, collection)
-        found = read_salad(salad, outputs, compare_bytes=compare_bytes)
-        inventory = scan_collection(collection)
+        # Resolved, because e.g. "." doesn't tell that it's a package
+        collection = collection.resolve()
+        found, inventory = scan_both(
+            salad, collection, outputs, compare_bytes=compare_bytes
+        )
         with nullcontext() if compare_bytes else prevent_downloads():
             moves = plan_todo(
                 salad, collection, found.files, inventory, compare_bytes=compare_bytes
@@ -265,21 +269,35 @@ def check_roots(salad: Path, collection: Path) -> None:
         raise OSError(overlap)
 
 
-def read_salad(salad: Path, outputs: Sequence[Path], *, compare_bytes: bool) -> Salad:
-    """Scan the salad, and list all problems if there are any"""
+def scan_both(
+    salad: Path, collection: Path, outputs: Sequence[Path], *, compare_bytes: bool
+) -> tuple[Salad, list[File]]:
+    """Scan the salad and the collection, and list all problems if there are any"""
     found = scan_salad(salad, outputs, compare_bytes=compare_bytes)
-    # Resolved, because e.g. "." doesn't tell that it's a package
+    inventory, directories = scan_collection(collection)
     root = salad.resolve()
-    packages = find_packages([root, *found.directories])
-    if root in packages:
-        raise OSError(f"{root} is a package")
-    found = leave_out_packages(found, packages)
-    if found.problems:
-        for problem in found.problems:
-            name = problem.path.relative_to(salad)
-            click.echo(f"Problem with {name}: {problem.reason}", err=True)
+    # All at once, because starting osascript is slow
+    packages = find_packages(
+        [root, *found.directories, collection, *directories],
+    )
+    for path in (root, collection):
+        if path in packages:
+            raise OSError(f"{path} is a package")
+    found = leave_out_packages(found, packages.intersection(found.directories))
+    problems = [
+        Problem(problem.path.relative_to(salad), problem.reason)
+        for problem in found.problems
+    ]
+    problems.extend(
+        Problem(path, "a package")
+        for path in sorted(packages.intersection(directories))
+        if packages.isdisjoint(path.parents)
+    )
+    if problems:
+        for problem in problems:
+            click.echo(f"Problem with {problem.path}: {problem.reason}", err=True)
         raise click.ClickException("Nothing was moved")
-    return found
+    return found, inventory
 
 
 def check_outputs(

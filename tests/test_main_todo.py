@@ -3,7 +3,7 @@
 import ctypes
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO, Literal
 
@@ -275,7 +275,10 @@ def test_all_problems_are_listed(salad: Path, collection: Path) -> None:
 
 def test_unexpected_in_collection_and_companions(salad: Path, collection: Path) -> None:
     for kind, (name, _) in UNEXPECTED.items():
-        make_unexpected(collection / name, kind)
+        if kind != "package":
+            make_unexpected(collection / name, kind)
+    # Hidden directories aren't scanned, so packages in them don't matter
+    (collection / ".cache/Trip.app").mkdir(parents=True)
     (salad / "trip").mkdir()
     (salad / "trip/x").write_bytes(b"abc")
     (salad / "trip/._x").write_bytes(bytes.fromhex("00051607"))
@@ -785,3 +788,56 @@ def test_companions_are_not_downloaded(
     assert opened[0] == 1
     if options:
         assert set(opened) == {1}
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_packages_in_collection(
+    salad: Path, collection: Path, trashed: Path, options: list[str]
+) -> None:
+    (salad / "trip").mkdir()
+    (salad / "trip/x").write_bytes(b"abc")
+    package = collection / "year/Trip.app"
+    (package / "Inner.app").mkdir(parents=True)
+    (package / "x").write_bytes(b"abc")
+    before = tree(salad)
+    result = run(salad, collection, *options)
+    assert result.exit_code == 1
+    assert f"Problem with {package}: a package\n" in result.output
+    assert result.output.count("Problem with") == 1
+    assert "Nothing was moved" in result.output
+    assert "matches" not in result.output
+    assert tree(salad) == before
+    assert not list(trashed.iterdir())
+
+
+@pytest.mark.parametrize("given", ["path", "dot"])
+def test_collection_is_a_package(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    (salad / "x").write_bytes(b"abc")
+    package = collection / "Trip.photoslibrary"
+    package.mkdir()
+    (package / "x").write_bytes(b"abc")
+    monkeypatch.chdir(package)
+    result = run(salad, package if given == "path" else Path())
+    assert result.exit_code == 1
+    assert f"{package} is a package. Nothing was moved" in result.output
+    assert list(salad.iterdir()) == [salad / "x"]
+
+
+def test_packages_are_asked_about_once(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for root in (salad, collection):
+        (root / "a/b").mkdir(parents=True)
+    calls: list[list[Path]] = []
+
+    def find(directories: Sequence[Path]) -> set[Path]:
+        calls.append(list(directories))
+        return set()
+
+    monkeypatch.setattr(__main__, "find_packages", find)
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert {collection, collection / "a", collection / "a/b"} <= set(calls[0])

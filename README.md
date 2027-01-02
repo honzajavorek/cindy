@@ -75,11 +75,11 @@ It creates both directories if needed and skips their contents on later runs.
 Directories called `done` or `todo` deeper inside are ordinary ones.
 The same location rules and `--force` apply to the first directory as for sorting.
 The two directories must be separate.
-The first directory can't be a package either, e.g. a Photos library.
+Neither of them can be a package either, e.g. a Photos library.
 Cindy moves macOS companions with their files and ignores `.DS_Store`.
 If the first directory contains anything else unexpected at any depth, i.e. hidden files or directories, links, special files, pull logs, incomplete downloads or packages (directories which macOS shows as a single file, e.g. apps), Cindy lists all of it and moves nothing.
 It moves nothing also if something is locked, or would be overwritten.
-In the collection, hidden files, links, special files, pull logs and incomplete downloads are skipped.
+In the collection, hidden files and directories, links, special files, pull logs and incomplete downloads are skipped, but a package at any depth there stops it, too.
 
 After moving the files, the directories they were in, including those which were empty before, go to the Trash. This needs macOS 15 or newer.
 If a directory can't be trashed, or a new file appears in it meanwhile, the files stay sorted, the directory stays, and Cindy says so and ends with an error.
