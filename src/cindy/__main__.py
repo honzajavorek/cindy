@@ -268,7 +268,12 @@ def check_roots(salad: Path, collection: Path) -> None:
 def read_salad(salad: Path, outputs: Sequence[Path]) -> Salad:
     """Scan the salad, and list all problems if there are any"""
     found = scan_salad(salad, outputs)
-    found = leave_out_packages(found, find_packages(found.directories))
+    # Resolved, because e.g. "." doesn't tell that it's a package
+    root = salad.resolve()
+    packages = find_packages([root, *found.directories])
+    if root in packages:
+        raise OSError(f"{root} is a package")
+    found = leave_out_packages(found, packages)
     if found.problems:
         for problem in found.problems:
             name = problem.path.relative_to(salad)

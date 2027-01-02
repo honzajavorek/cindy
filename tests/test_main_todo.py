@@ -248,6 +248,21 @@ def test_unexpected_in_salad(
     assert not list(trashed.iterdir())
 
 
+@pytest.mark.parametrize("given", ["path", "dot"])
+def test_salad_is_a_package(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    package = salad / "Trip.photoslibrary"
+    (package / "originals").mkdir(parents=True)
+    (package / "originals/x").write_bytes(b"abc")
+    before = tree(salad)
+    monkeypatch.chdir(package)
+    result = run(package if given == "path" else Path(), collection)
+    assert result.exit_code == 1
+    assert f"{package} is a package. Nothing was moved" in result.output
+    assert tree(salad) == before
+
+
 def test_all_problems_are_listed(salad: Path, collection: Path) -> None:
     (salad / "trip").mkdir()
     (salad / ".hidden").touch()
@@ -262,7 +277,7 @@ def test_unexpected_in_collection_and_companions(salad: Path, collection: Path) 
     for kind, (name, _) in UNEXPECTED.items():
         make_unexpected(collection / name, kind)
     (salad / "trip").mkdir()
-    (salad / "trip/x").write_bytes(b"xyz")
+    (salad / "trip/x").write_bytes(b"abc")
     (salad / "trip/._x").write_bytes(bytes.fromhex("00051607"))
     (salad / ".DS_Store").touch()
     result = run(salad, collection)
