@@ -67,6 +67,19 @@ def test_forced_bytes_include_renamed_remote_files_of_same_size() -> None:
     ]
 
 
+def test_offloaded_source_matches_local_copy_by_metadata() -> None:
+    source = File(Path("a.jpg"), 10, offloaded=True)
+    local = File(Path("x/a.jpg"), 10, offloaded=False)
+    other = File(Path("b.jpg"), 10, offloaded=False)
+    assert candidates(source, [local, other], compare_bytes=False) == [
+        Match(Path("x/a.jpg"), by_bytes=False)
+    ]
+    assert candidates(source, [local, other], compare_bytes=True) == [
+        Match(Path("x/a.jpg"), by_bytes=True),
+        Match(Path("b.jpg"), by_bytes=True),
+    ]
+
+
 def test_empty_collection() -> None:
     assert index_files([]) == {}
     source = File(Path("a.jpg"), 0, offloaded=False)

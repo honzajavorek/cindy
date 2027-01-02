@@ -51,7 +51,7 @@ def candidates(
     for file in bucket:
         if file.size != source.size:
             continue
-        if not file.offloaded:
+        if not (source.offloaded or file.offloaded):
             local.append(Match(file.path, by_bytes=True))
         elif compare_bytes or _copy_name(file.path) == name:
             offloaded.append(Match(file.path, by_bytes=compare_bytes))

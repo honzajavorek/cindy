@@ -77,7 +77,7 @@ Cindy skips hidden files, links, special files, pull logs and incomplete downloa
 
 For local files, Cindy checks the bytes of files of the same size, so it can find renamed copies.
 It prefers these matches and shows the path in the collection with `(same by bytes)`.
-For offloaded files, Cindy warns you and uses the name and size without downloading the file.
+If either file is only in iCloud, whether it's in the first directory or in the collection, Cindy warns you and uses the name and size without downloading the file.
 It ignores case, Unicode normalization, Cindy's numbering and the `(burst)` marker.
 The extension and `(edited)` marker still count.
 Different files can match this way, so check the ones marked `(same by metadata)`.

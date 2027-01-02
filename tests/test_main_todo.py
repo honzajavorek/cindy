@@ -104,6 +104,34 @@ def test_mixed_matches(
     assert (collection / "a.jpg").is_file()
 
 
+def test_offloaded_salad_file_matches_by_metadata(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (salad / "a.jpg").write_bytes(b"abc")
+    (collection / "a.jpg").write_bytes(b"def")
+    offload(monkeypatch, salad / "a.jpg")
+    opened: list[str] = []
+    original = Path.open
+
+    def record(path: Path, mode: Literal["rb"]) -> BinaryIO:
+        opened.append(path.name)
+        return original(path, mode)
+
+    monkeypatch.setattr(Path, "open", record)
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert "Warning: offloaded files" in result.output
+    assert "a.jpg (same by metadata)" in result.output
+    assert opened == []
+    assert (salad / "done/a.jpg").is_file()
+
+    (salad / "done/a.jpg").rename(salad / "a.jpg")
+    result = run(salad, collection, "--compare-bytes")
+    assert result.exit_code == 0, result.output
+    assert "Warning" not in result.output
+    assert (salad / "todo/a.jpg").is_file()
+
+
 def test_forced_reads_only_same_size_and_stops_at_match(
     salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

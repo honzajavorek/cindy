@@ -22,6 +22,7 @@ from cindy.folders import (
     is_companion,
     is_impostor,
     is_locked,
+    is_offloaded,
     list_leftovers,
     merge_problem,
     prevent_downloads,
@@ -265,7 +266,11 @@ def plan_todo(
     paths, skipped = list_files(salad)
     for skip in skipped:
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")
-    if not compare_bytes and any(file.offloaded for file in inventory):
+    infos = [(path, path.lstat()) for path in paths]
+    offloaded = any(is_offloaded(info) for _, info in infos) or any(
+        file.offloaded for file in inventory
+    )
+    if not compare_bytes and offloaded:
         click.echo(
             "Warning: offloaded files can match by name and size alone. "
             "Different files can have the same name and size.",
@@ -274,8 +279,8 @@ def plan_todo(
     index = index_files(inventory)
     moves = []
     matches: list[Match | None] = []
-    for path in paths:
-        source = File(path, path.lstat().st_size, offloaded=False)
+    for path, info in infos:
+        source = File(path, info.st_size, offloaded=is_offloaded(info))
         choices = candidates(
             source, index.get(source.size, ()), compare_bytes=compare_bytes
         )
