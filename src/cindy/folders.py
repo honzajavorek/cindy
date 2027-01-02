@@ -6,6 +6,7 @@ import os
 import stat
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from cindy.merge import Entry, Found, Kind, State, companion_path, decide
@@ -78,6 +79,72 @@ def scan_collection(root: Path) -> list[File]:
             elif not skip_reason(path, info.st_mode):
                 files.append(File(path, info.st_size, is_offloaded(info)))
     return files
+
+
+@dataclass(frozen=True, slots=True)
+class Salad:
+    """What's in the directory to be checked by todo, at any depth"""
+
+    files: list[File]
+    directories: list[Path]
+    problems: list[Problem]
+
+
+def scan_salad(root: Path, outputs: Sequence[Path]) -> Salad:
+    """Inventory the salad and report everything which todo doesn't expect there
+
+    Doesn't follow links or go into hidden directories, and leaves out the outputs.
+    """
+    # The disk may ignore case, so names don't tell which directories are the outputs
+    earlier = [output.lstat() for output in outputs if os.path.lexists(output)]
+    files: list[File] = []
+    directories: list[Path] = []
+    problems: list[Problem] = []
+    pending = [root]
+    while pending:
+        parent = pending.pop()
+        for path in parent.iterdir():
+            info = path.lstat()
+            is_directory = stat.S_ISDIR(info.st_mode)
+            if (
+                is_directory
+                and parent == root
+                and any(os.path.samestat(info, output) for output in earlier)
+            ):
+                continue
+            if is_directory and not path.name.startswith("."):
+                directories.append(path)
+                pending.append(path)
+            elif (
+                path.name == FINDER_FILE and stat.S_ISREG(info.st_mode)
+            ) or is_companion(path):
+                continue
+            elif reason := skip_reason(path, info.st_mode):
+                problems.append(Problem(path, reason))
+            else:
+                files.append(File(path, info.st_size, is_offloaded(info)))
+    return Salad(
+        sorted(files, key=lambda file: file.path),
+        sorted(directories),
+        sorted(problems, key=lambda problem: problem.path),
+    )
+
+
+def leave_out_packages(salad: Salad, packages: set[Path]) -> Salad:
+    """Make each package one problem, instead of whatever is inside of it"""
+
+    def is_inside(path: Path) -> bool:
+        return any(parent in packages for parent in path.parents)
+
+    problems = [p for p in salad.problems if not is_inside(p.path)]
+    problems.extend(
+        Problem(package, "a package") for package in packages if not is_inside(package)
+    )
+    return Salad(
+        [file for file in salad.files if not is_inside(file.path)],
+        salad.directories,
+        sorted(problems, key=lambda problem: problem.path),
+    )
 
 
 # sys/resource.h, for the current thread only

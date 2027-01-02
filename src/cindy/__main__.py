@@ -14,6 +14,7 @@ from cindy import photos
 from cindy.exiftool import read_metadata
 from cindy.filedates import read_created
 from cindy.folders import (
+    Salad,
     compare,
     find_locked,
     find_match,
@@ -22,15 +23,17 @@ from cindy.folders import (
     is_companion,
     is_impostor,
     is_locked,
-    is_offloaded,
+    leave_out_packages,
     list_leftovers,
     merge_problem,
     prevent_downloads,
     scan_collection,
+    scan_salad,
     skip_reason,
 )
 from cindy.journal import Journal, open_journal
 from cindy.merge import IMPOSTOR, MergePlan, companion_path, plan_merge
+from cindy.packages import find_packages
 from cindy.places import ALLOWED_DIRS, PHOTOS_WORD, is_allowed
 from cindy.plan import Move, Problem, app_candidates, plan_moves
 from cindy.pull import (
@@ -106,7 +109,7 @@ def sort(images_dir: Path, *, force: bool, dry_run: bool) -> None:
     for skip in skipped:
         click.echo(f"Skipping {skip.path.name}: {skip.reason}")
 
-    failures = (*plan.failures, *find_conflicts(plan.moves))
+    failures = (*plan.failures, *find_conflicts(plan.moves, images_dir))
     if failures:
         for failure in failures:
             click.echo(f"Problem with {failure.path.name}: {failure.reason}", err=True)
@@ -211,28 +214,45 @@ def todo(
 ) -> None:
     """Separate files in SALAD into done and todo using copies in COLLECTION
 
-    Check files at the top level of SALAD against the whole collection.
-    Local copies must match byte for byte. Offloaded files can match by
-    name and size alone, unless you use --compare-bytes.
+    Check files in SALAD, including all subdirectories, against the whole collection,
+    and keep their structure in done and todo. Local copies must match byte for byte.
+    Offloaded files can match by name and size alone, unless you use --compare-bytes.
+
+    Emptied directories go to the Trash. Anything unexpected in SALAD, such as
+    hidden files, links or packages, stops it before anything is moved.
     """
     check_place(salad, "sort", force=force)
     outputs = (salad / "done", salad / "todo")
     try:
         check_roots(salad, collection)
+        found = read_salad(salad, outputs)
         inventory = scan_collection(collection)
         with nullcontext() if compare_bytes else prevent_downloads():
-            moves = plan_todo(salad, collection, inventory, compare_bytes=compare_bytes)
-            check_outputs(salad, outputs, moves)
-    except OSError as e:
+            moves = plan_todo(
+                salad, collection, found.files, inventory, compare_bytes=compare_bytes
+            )
+            check_outputs(salad, outputs, moves, found.directories)
+        if found.directories:
+            check_trash()
+    except (OSError, TrashError) as e:
         raise click.ClickException(f"{e}. Nothing was moved") from e
 
-    if not dry_run:
-        with all_or_nothing() as transaction:
-            for directory in outputs:
-                transaction.make_directory(directory)
-            for move in moves:
-                transaction.move(move)
-            transaction.check_stopped()
+    # The rest is inside of them
+    emptied = [path for path in found.directories if path.parent == salad]
+    if dry_run:
+        for directory in emptied:
+            click.echo(f"Would move {directory.relative_to(salad)} to the Trash")
+        return
+
+    with all_or_nothing() as transaction:
+        for directory in outputs:
+            transaction.make_directory(directory)
+        for move in moves:
+            transaction.make_directory(move.target.parent)
+            transaction.move(move)
+        transaction.check_stopped()
+    # Only now, because there's no way back from the Trash
+    trash_emptied(salad, emptied)
 
 
 def check_roots(salad: Path, collection: Path) -> None:
@@ -245,7 +265,24 @@ def check_roots(salad: Path, collection: Path) -> None:
         raise OSError(overlap)
 
 
-def check_outputs(salad: Path, outputs: Sequence[Path], moves: Sequence[Move]) -> None:
+def read_salad(salad: Path, outputs: Sequence[Path]) -> Salad:
+    """Scan the salad, and list all problems if there are any"""
+    found = scan_salad(salad, outputs)
+    found = leave_out_packages(found, find_packages(found.directories))
+    if found.problems:
+        for problem in found.problems:
+            name = problem.path.relative_to(salad)
+            click.echo(f"Problem with {name}: {problem.reason}", err=True)
+        raise click.ClickException("Nothing was moved")
+    return found
+
+
+def check_outputs(
+    salad: Path,
+    outputs: Sequence[Path],
+    moves: Sequence[Move],
+    directories: Sequence[Path],
+) -> None:
     """Check both output directories even if one of them will be empty"""
     for directory in (salad, *outputs):
         if not os.path.lexists(directory):
@@ -254,22 +291,36 @@ def check_outputs(salad: Path, outputs: Sequence[Path], moves: Sequence[Move]) -
             raise OSError(f"{directory} must be a real directory")
         if is_locked(directory):
             raise OSError(f"{directory} is locked or not writable")
-    conflicts = find_conflicts(moves)
+    for directory in directories:
+        if is_locked(directory):
+            name = directory.relative_to(salad)
+            raise OSError(f"{name} is locked or not writable")
+    check_links(salad, moves)
+    conflicts = find_conflicts(moves, salad)
     if conflicts:
-        raise OSError("\n".join(f"{p.path}: {p.reason}" for p in conflicts))
+        raise OSError(
+            "\n".join(f"{p.path.relative_to(salad)}: {p.reason}" for p in conflicts)
+        )
+
+
+def check_links(salad: Path, moves: Sequence[Move]) -> None:
+    """Refuse to move through links, which would take files elsewhere"""
+    for move in moves:
+        for parent in move.target.relative_to(salad).parents[:-1]:
+            if (salad / parent).is_symlink():
+                raise OSError(f"{parent} must be a real directory")
 
 
 def plan_todo(
-    salad: Path, collection: Path, inventory: Sequence[File], *, compare_bytes: bool
+    salad: Path,
+    collection: Path,
+    files: Sequence[File],
+    inventory: Sequence[File],
+    *,
+    compare_bytes: bool,
 ) -> list[Move]:
     """Show the evidence for each match and plan all moves before making any"""
-    paths, skipped = list_files(salad)
-    for skip in skipped:
-        click.echo(f"Skipping {skip.path.name}: {skip.reason}")
-    infos = [(path, path.lstat()) for path in paths]
-    offloaded = any(is_offloaded(info) for _, info in infos) or any(
-        file.offloaded for file in inventory
-    )
+    offloaded = any(file.offloaded for file in (*files, *inventory))
     if not compare_bytes and offloaded:
         click.echo(
             "Warning: offloaded files can match by name and size alone. "
@@ -279,8 +330,8 @@ def plan_todo(
     index = index_files(inventory)
     moves = []
     matches: list[Match | None] = []
-    for path, info in infos:
-        source = File(path, info.st_size, offloaded=is_offloaded(info))
+    for source in files:
+        name = source.path.relative_to(salad)
         choices = candidates(
             source, index.get(source.size, ()), compare_bytes=compare_bytes
         )
@@ -289,13 +340,38 @@ def plan_todo(
         if match:
             evidence = "bytes" if match.by_bytes else "metadata"
             reason = f"{match.path.relative_to(collection)} (same by {evidence})"
-            click.echo(f"Done: {path.name} matches {reason}")
-            moves.append(Move(path, salad / "done" / path.name, reason))
+            click.echo(f"Done: {name} matches {reason}")
+            moves.append(Move(source.path, salad / "done" / name, reason))
         else:
-            click.echo(f"Todo: {path.name}")
-            moves.append(Move(path, salad / "todo" / path.name, "no match"))
+            click.echo(f"Todo: {name}")
+            moves.append(Move(source.path, salad / "todo" / name, "no match"))
     click.echo(summary(matches))
     return moves
+
+
+def trash_emptied(salad: Path, directories: Sequence[Path]) -> None:
+    """Move the emptied directories to the Trash, as many as possible"""
+    trashed = 0
+    for directory in directories:
+        name = directory.relative_to(salad)
+        try:
+            leftovers = list_leftovers(directory)
+            if leftovers:
+                appeared = min(leftovers).relative_to(salad)
+                click.echo(f"Problem with {name}: {appeared} appeared", err=True)
+                continue
+            move_to_trash(directory)
+        except (OSError, TrashError) as e:
+            click.echo(f"Problem with {name}: {e}", err=True)
+        else:
+            trashed += 1
+    if trashed:
+        noun = "directory" if trashed == 1 else "directories"
+        click.echo(f"Moved {trashed} emptied {noun} to the Trash")
+    if trashed < len(directories):
+        raise click.ClickException(
+            "Files are sorted, but some directories stay, see above"
+        )
 
 
 @main.command()
@@ -535,24 +611,23 @@ def list_files(directory: Path) -> tuple[list[Path], list[Problem]]:
     return files, skipped
 
 
-def find_conflicts(moves: Iterable[Move]) -> list[Problem]:
+def find_conflicts(moves: Iterable[Move], base: Path) -> list[Problem]:
     """Find moves that would overwrite something or can't be done"""
     conflicts: list[Problem] = []
     for move in moves:
-        conflict = find_conflict(move)
+        conflict = find_conflict(move, base)
         if conflict:
             conflicts.append(Problem(move.source, conflict))
     return conflicts
 
 
-def find_conflict(move: Move) -> str | None:
+def find_conflict(move: Move, base: Path) -> str | None:
     """Explain why the move can't be done, or return None if it can"""
     companion = companion_path(move.source)
     if os.path.lexists(companion) and is_impostor(companion):
         return f"{companion.name} is {IMPOSTOR}"
     if is_locked(move.source) or (os.path.lexists(companion) and is_locked(companion)):
         return "locked"
-    base = move.source.parent
     target = move.target.relative_to(base)
     # Outermost first, leaving out the last one, which is the base itself
     for relative in reversed(target.parents[:-1]):

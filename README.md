@@ -68,12 +68,21 @@ $ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums
 $ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums --compare-bytes
 ```
 
-Cindy checks each file at the top level of the first directory against the whole collection, even on another disk.
+Cindy checks each file in the first directory, including all its subdirectories, against the whole collection, even on another disk.
 It moves matches into `done` and the rest into `todo` in the first directory, leaving the collection alone.
+Both keep the structure of the subdirectories, e.g. `trip/raw/c.jpg` moves to `todo/trip/raw/c.jpg`.
 It creates both directories if needed and skips their contents on later runs.
+Directories called `done` or `todo` deeper inside are ordinary ones.
 The same location rules and `--force` apply to the first directory as for sorting.
 The two directories must be separate.
-Cindy skips hidden files, links, special files, pull logs and incomplete downloads, and moves macOS companions with their files.
+Cindy moves macOS companions with their files and ignores `.DS_Store`.
+If the first directory contains anything else unexpected at any depth, i.e. hidden files or directories, links, special files, pull logs, incomplete downloads or packages (directories which macOS shows as a single file, e.g. apps), Cindy lists all of it and moves nothing.
+It moves nothing also if something is locked, or would be overwritten.
+In the collection, hidden files, links, special files, pull logs and incomplete downloads are skipped.
+
+After moving the files, the directories they were in, including those which were empty before, go to the Trash. This needs macOS 15 or newer.
+If a directory can't be trashed, or a new file appears in it meanwhile, the files stay sorted, the directory stays, and Cindy says so and ends with an error.
+Run the same command again to clean it up.
 
 For local files, Cindy checks the bytes of files of the same size, so it can find renamed copies.
 It prefers these matches and shows the path in the collection with `(same by bytes)`.
@@ -84,7 +93,7 @@ Different files can match this way, so check the ones marked `(same by metadata)
 
 Use `--compare-bytes` to require identical bytes for every match.
 This can download offloaded files of the same size, including renamed ones.
-`--dry-run` does the comparisons, including any requested downloads, without moving files or creating directories.
+`--dry-run` does the comparisons, including any requested downloads, and says which directories would go to the Trash, without moving files or creating directories.
 
 ### Merging directories
 

@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner, Result
 from conftest import set_lock
 
-from cindy import __main__, folders, touchid, transaction
+from cindy import __main__, folders, touchid, transaction, trash
 from cindy.__main__ import main
 
 
@@ -195,27 +195,279 @@ def test_empty_and_rerun(salad: Path, collection: Path) -> None:
     assert (salad / "done/old").is_file()
 
 
-def test_exclusions_and_companions(salad: Path, collection: Path) -> None:
-    log = "cindy-pull 2031-04-02 at 09.05.07.log"
-    partial = "cindy-pull-" + "0" * 32 + ".part"
-    for root in (salad, collection):
-        for name in (log, partial, ".hidden"):
-            (root / name).write_bytes(b"abc")
-        (root / "link").symlink_to(salad / "x")
-        os.mkfifo(root / "fifo")
-    (salad / "album").mkdir()
-    (collection / ".album").mkdir()
-    (collection / ".album/x").write_bytes(b"abc")
-    (salad / "x").write_bytes(b"abc")
-    (salad / "._x").write_bytes(bytes.fromhex("00051607"))
+def tree(root: Path) -> set[str]:
+    return {path.relative_to(root).as_posix() for path in root.rglob("*")}
+
+
+def make_unexpected(path: Path, kind: str) -> None:
+    if kind == "hidden directory":
+        path.mkdir()
+        (path / ".inside").write_bytes(b"abc")
+    elif kind == "package":
+        (path / "Inner.app").mkdir(parents=True)
+        (path / ".inside").write_bytes(b"abc")
+    elif kind == "link":
+        path.symlink_to(path.parent, target_is_directory=True)
+    elif kind == "fifo":
+        os.mkfifo(path)
+    else:
+        path.write_bytes(b"abc")
+
+
+UNEXPECTED = {
+    "hidden file": (".hidden", "hidden"),
+    "hidden directory": (".album", "hidden"),
+    "link": ("link", "a link"),
+    "fifo": ("fifo", "not a file"),
+    "pull log": ("cindy-pull 2031-04-02 at 09.05.07.log", "a log of cindy pull"),
+    "partial download": (
+        "cindy-pull-" + "0" * 32 + ".part",
+        "an incomplete download of cindy pull",
+    ),
+    "package": ("Trip.app", "a package"),
+}
+
+
+@pytest.mark.parametrize("where", ["", "trip"])
+@pytest.mark.parametrize("kind", UNEXPECTED)
+def test_unexpected_in_salad(
+    salad: Path, collection: Path, trashed: Path, kind: str, where: str
+) -> None:
+    name, reason = UNEXPECTED[kind]
+    (salad / "trip").mkdir()
+    (salad / "trip/x").write_bytes(b"abc")
+    make_unexpected(salad / where / name, kind)
+    before = tree(salad)
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    relative = (Path(where) / name).as_posix()
+    assert f"Problem with {relative}: {reason}\n" in result.output
+    assert result.output.count("Problem with") == 1
+    assert "Nothing was moved" in result.output
+    assert tree(salad) == before
+    assert not list(trashed.iterdir())
+
+
+def test_all_problems_are_listed(salad: Path, collection: Path) -> None:
+    (salad / "trip").mkdir()
+    (salad / ".hidden").touch()
+    (salad / "trip/link").symlink_to(collection)
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "Problem with .hidden: hidden\n" in result.output
+    assert "Problem with trip/link: a link\n" in result.output
+
+
+def test_unexpected_in_collection_and_companions(salad: Path, collection: Path) -> None:
+    for kind, (name, _) in UNEXPECTED.items():
+        make_unexpected(collection / name, kind)
+    (salad / "trip").mkdir()
+    (salad / "trip/x").write_bytes(b"xyz")
+    (salad / "trip/._x").write_bytes(bytes.fromhex("00051607"))
+    (salad / ".DS_Store").touch()
     result = run(salad, collection)
     assert result.exit_code == 0, result.output
-    assert (salad / "todo/x").is_file()
-    assert (salad / "todo/._x").is_file()
-    assert (salad / "link").is_symlink()
-    assert (salad / "fifo").is_fifo()
-    assert (salad / "album").is_dir()
-    assert all((salad / name).is_file() for name in (log, partial, ".hidden"))
+    assert tree(salad) == {
+        ".DS_Store",
+        "done",
+        "todo",
+        "todo/trip",
+        "todo/trip/x",
+        "todo/trip/._x",
+    }
+
+
+def make_trip(salad: Path, collection: Path) -> None:
+    """The structure from the spec"""
+    (salad / "trip/raw").mkdir(parents=True)
+    (salad / "empty").mkdir()
+    (salad / "trip/a.jpg").write_bytes(b"aaa")
+    (salad / "trip/b.jpg").write_bytes(b"bbb")
+    (salad / "trip/raw/c.jpg").write_bytes(b"ccc")
+    (salad / "trip/.DS_Store").touch()
+    (collection / "a.jpg").write_bytes(b"aaa")
+
+
+def test_nested(salad: Path, collection: Path, trashed: Path) -> None:
+    make_trip(salad, collection)
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert tree(salad) == {
+        "done",
+        "done/trip",
+        "done/trip/a.jpg",
+        "todo",
+        "todo/trip",
+        "todo/trip/b.jpg",
+        "todo/trip/raw",
+        "todo/trip/raw/c.jpg",
+    }
+    assert {path.name for path in trashed.iterdir()} == {"trip", "empty"}
+    assert "Done: trip/a.jpg matches a.jpg (same by bytes)" in result.output
+    assert "Todo: trip/raw/c.jpg" in result.output
+    assert "Moved 2 emptied directories to the Trash" in result.output
+
+
+def test_nested_dry_run(salad: Path, collection: Path, trashed: Path) -> None:
+    make_trip(salad, collection)
+    before = tree(salad)
+    result = run(salad, collection, "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert tree(salad) == before
+    assert not list(trashed.iterdir())
+    assert "Would move trip to the Trash\n" in result.output
+    assert "Would move empty to the Trash\n" in result.output
+    assert "trip/raw to the Trash" not in result.output
+
+
+def test_rerun_adds_to_existing_directories(salad: Path, collection: Path) -> None:
+    (collection / "a").write_bytes(b"aaa")
+    for directory in ("done/trip", "todo/trip", "trip"):
+        (salad / directory).mkdir(parents=True)
+    (salad / "done/trip/old").write_bytes(b"old")
+    (salad / "todo/trip/old").write_bytes(b"old")
+    (salad / "trip/a").write_bytes(b"aaa")
+    (salad / "trip/b").write_bytes(b"b")
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert tree(salad / "done") == {"trip", "trip/old", "trip/a"}
+    assert tree(salad / "todo") == {"trip", "trip/old", "trip/b"}
+
+
+def test_outputs_in_other_case(salad: Path, collection: Path) -> None:
+    (salad / "Done").mkdir()
+    (salad / "Done/old").write_bytes(b"old")
+    if not (salad / "done").exists():
+        pytest.skip("The disk tells case apart")
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert (salad / "Done/old").is_file()
+
+
+def test_deeper_done_is_ordinary(salad: Path, collection: Path) -> None:
+    (salad / "trip/done").mkdir(parents=True)
+    (salad / "trip/done/x").write_bytes(b"x")
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert "Todo: trip/done/x" in result.output
+    assert (salad / "todo/trip/done/x").is_file()
+
+
+def test_locked_subdirectory(salad: Path, collection: Path, trashed: Path) -> None:
+    make_trip(salad, collection)
+    before = tree(salad)
+    set_lock(salad / "trip/raw", "uchg")
+    try:
+        result = run(salad, collection)
+    finally:
+        set_lock(salad / "trip/raw", "nouchg")
+    assert result.exit_code == 1
+    assert "trip/raw is locked or not writable. Nothing was moved" in result.output
+    assert tree(salad) == before
+    assert not list(trashed.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [("done/trip", "must be a real directory"), ("todo/trip/b", "already exists")],
+)
+def test_nested_output_conflict(
+    salad: Path, collection: Path, name: str, reason: str
+) -> None:
+    (salad / "trip").mkdir()
+    (salad / "trip/a").write_bytes(b"aaa")
+    (salad / "trip/b").write_bytes(b"b")
+    (collection / "a").write_bytes(b"aaa")
+    (salad / name).parent.mkdir(parents=True)
+    if name == "done/trip":
+        (salad / name).symlink_to(collection, target_is_directory=True)
+    else:
+        (salad / name).write_bytes(b"old")
+    before = tree(salad)
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    assert reason in result.output
+    assert "Nothing was moved" in result.output
+    assert tree(salad) == before
+    assert tree(collection) == {"a"}
+
+
+def test_file_appears_during_moves(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch, trashed: Path
+) -> None:
+    make_trip(salad, collection)
+    original = folders.move_safely
+
+    def add(source: Path, target: Path) -> None:
+        original(source, target)
+        if source.name == "a.jpg":
+            (salad / "trip/new.jpg").write_bytes(b"new")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transaction, "move_safely", add)
+        result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "Problem with trip: trip/new.jpg appeared" in result.output
+    assert "Files are sorted, but some directories stay, see above" in result.output
+    assert "Moved 1 emptied directory to the Trash" in result.output
+    assert (salad / "trip/new.jpg").read_bytes() == b"new"
+    assert (salad / "done/trip/a.jpg").is_file()
+    assert [path.name for path in trashed.iterdir()] == ["empty"]
+
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert (salad / "todo/trip/new.jpg").is_file()
+    assert not (salad / "trip").exists()
+
+
+def test_trash_refuses_directory(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch, trashed: Path
+) -> None:
+    make_trip(salad, collection)
+    script = 'case "$1" in */empty) echo refused >&2; exit 1;; esac; mv "$1" "$0"'
+    with monkeypatch.context() as patch:
+        patch.setattr(trash, "COMMAND", ("sh", "-c", script, str(trashed)))
+        result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "refused" in result.output
+    assert "Files are sorted, but some directories stay, see above" in result.output
+    assert (salad / "empty").is_dir()
+    assert (salad / "done/trip/a.jpg").is_file()
+    assert [path.name for path in trashed.iterdir()] == ["trip"]
+
+    result = run(salad, collection)
+    assert result.exit_code == 0, result.output
+    assert not (salad / "empty").exists()
+
+
+def test_nested_rollback(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_trip(salad, collection)
+    before = tree(salad)
+    original = folders.move_safely
+
+    def fail(source: Path, target: Path) -> None:
+        if source.name == "b.jpg":
+            raise OSError("second move failed")
+        original(source, target)
+
+    monkeypatch.setattr(transaction, "move_safely", fail)
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "Everything was moved back" in result.output
+    assert tree(salad) == before
+
+
+def test_no_trash(
+    salad: Path, collection: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (salad / "empty").mkdir()
+    monkeypatch.setattr(trash, "COMMAND", (str(salad / "missing"),))
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "Nothing was moved" in result.output
+    assert list(salad.iterdir()) == [salad / "empty"]
 
 
 def test_other_disk(
