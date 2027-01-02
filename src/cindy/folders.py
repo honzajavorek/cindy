@@ -5,7 +5,7 @@ import filecmp
 import os
 import stat
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,18 +87,21 @@ class Salad:
 
     files: list[File]
     directories: list[Path]
+    # As scanned, so that a directory replaced meanwhile can be told apart
+    identities: dict[Path, os.stat_result]
     problems: list[Problem]
 
 
-def scan_salad(root: Path, outputs: Sequence[Path]) -> Salad:
+def scan_salad(root: Path, outputs: Sequence[Path], *, compare_bytes: bool) -> Salad:
     """Inventory the salad and report everything which todo doesn't expect there
 
     Doesn't follow links or go into hidden directories, and leaves out the outputs.
+    Reading companions downloads them from iCloud only with compare_bytes.
     """
     # The disk may ignore case, so names don't tell which directories are the outputs
     earlier = [output.lstat() for output in outputs if os.path.lexists(output)]
     files: list[File] = []
-    directories: list[Path] = []
+    directories: dict[Path, os.stat_result] = {}
     problems: list[Problem] = []
     pending = [root]
     while pending:
@@ -113,11 +116,11 @@ def scan_salad(root: Path, outputs: Sequence[Path]) -> Salad:
             ):
                 continue
             if is_directory and not path.name.startswith("."):
-                directories.append(path)
+                directories[path] = info
                 pending.append(path)
-            elif (
-                path.name == FINDER_FILE and stat.S_ISREG(info.st_mode)
-            ) or is_companion(path):
+            elif (path.name == FINDER_FILE and stat.S_ISREG(info.st_mode)) or (
+                has_owner(path) and reads_as_companion(path, download=compare_bytes)
+            ):
                 continue
             elif reason := skip_reason(path, info.st_mode):
                 problems.append(Problem(path, reason))
@@ -126,8 +129,16 @@ def scan_salad(root: Path, outputs: Sequence[Path]) -> Salad:
     return Salad(
         sorted(files, key=lambda file: file.path),
         sorted(directories),
+        directories,
         sorted(problems, key=lambda problem: problem.path),
     )
+
+
+def reads_as_companion(path: Path, *, download: bool) -> bool:
+    """Tell if the file is a companion, downloading it from iCloud only if allowed"""
+    # Only around the reading, listing directories may need to download them
+    with nullcontext() if download else prevent_downloads():
+        return is_companion(path)
 
 
 def leave_out_packages(salad: Salad, packages: set[Path]) -> Salad:
@@ -143,6 +154,7 @@ def leave_out_packages(salad: Salad, packages: set[Path]) -> Salad:
     return Salad(
         [file for file in salad.files if not is_inside(file.path)],
         salad.directories,
+        salad.identities,
         sorted(problems, key=lambda problem: problem.path),
     )
 

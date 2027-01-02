@@ -2,7 +2,7 @@
 
 import os
 import stat
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -225,7 +225,7 @@ def todo(
     outputs = (salad / "done", salad / "todo")
     try:
         check_roots(salad, collection)
-        found = read_salad(salad, outputs)
+        found = read_salad(salad, outputs, compare_bytes=compare_bytes)
         inventory = scan_collection(collection)
         with nullcontext() if compare_bytes else prevent_downloads():
             moves = plan_todo(
@@ -252,7 +252,7 @@ def todo(
             transaction.move(move)
         transaction.check_stopped()
     # Only now, because there's no way back from the Trash
-    trash_emptied(salad, emptied)
+    trash_emptied(salad, emptied, found.identities)
 
 
 def check_roots(salad: Path, collection: Path) -> None:
@@ -265,9 +265,9 @@ def check_roots(salad: Path, collection: Path) -> None:
         raise OSError(overlap)
 
 
-def read_salad(salad: Path, outputs: Sequence[Path]) -> Salad:
+def read_salad(salad: Path, outputs: Sequence[Path], *, compare_bytes: bool) -> Salad:
     """Scan the salad, and list all problems if there are any"""
-    found = scan_salad(salad, outputs)
+    found = scan_salad(salad, outputs, compare_bytes=compare_bytes)
     # Resolved, because e.g. "." doesn't tell that it's a package
     root = salad.resolve()
     packages = find_packages([root, *found.directories])
@@ -354,7 +354,11 @@ def plan_todo(
     return moves
 
 
-def trash_emptied(salad: Path, directories: Sequence[Path]) -> None:
+def trash_emptied(
+    salad: Path,
+    directories: Sequence[Path],
+    identities: Mapping[Path, os.stat_result],
+) -> None:
     """Move the emptied directories to the Trash, as many as possible"""
     trashed = 0
     for directory in directories:
@@ -364,6 +368,10 @@ def trash_emptied(salad: Path, directories: Sequence[Path]) -> None:
             if leftovers:
                 appeared = min(leftovers).relative_to(salad)
                 click.echo(f"Problem with {name}: {appeared} appeared", err=True)
+                continue
+            # Trashing a link would take what it points to, which may be anywhere
+            if not os.path.samestat(directory.lstat(), identities[directory]):
+                click.echo(f"Problem with {name}: replaced meanwhile", err=True)
                 continue
             move_to_trash(directory)
         except (OSError, TrashError) as e:

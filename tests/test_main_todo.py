@@ -718,3 +718,70 @@ def test_cannot_disable_downloads(
     assert result.exit_code == 1
     assert "Operation not permitted" in result.output
     assert list(salad.iterdir()) == [salad / "x"]
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_directory_replaced_by_link_during_moves(
+    salad: Path,
+    collection: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trashed: Path,
+    *,
+    full: bool,
+) -> None:
+    make_trip(salad, collection)
+    elsewhere = salad.parent / "elsewhere"
+    elsewhere.mkdir()
+    if full:
+        (elsewhere / "keep").write_bytes(b"keep")
+    original = folders.move_safely
+
+    def replace(source: Path, target: Path) -> None:
+        original(source, target)
+        if source.name == "a.jpg":
+            (salad / "empty").rename(salad.parent / "away")
+            (salad / "empty").symlink_to(elsewhere, target_is_directory=True)
+
+    monkeypatch.setattr(transaction, "move_safely", replace)
+    result = run(salad, collection)
+    assert result.exit_code == 1
+    assert "Problem with empty: " in result.output
+    assert "Files are sorted, but some directories stay, see above" in result.output
+    assert elsewhere.is_dir()
+    assert (salad / "empty").is_symlink()
+    assert [path.name for path in trashed.iterdir()] == ["trip"]
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_companions_are_not_downloaded(
+    salad: Path,
+    collection: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    (salad / "trip").mkdir()
+    (salad / "trip/x").write_bytes(b"abc")
+    (salad / "trip/._x").write_bytes(bytes.fromhex("00051607"))
+    before = policy()
+    opened: list[int] = []
+    original_open = Path.open
+    original_iterdir = Path.iterdir
+
+    def record(path: Path, mode: Literal["rb"]) -> BinaryIO:
+        if path == salad / "trip/._x":
+            opened.append(policy())
+        return original_open(path, mode)
+
+    def list_directory(path: Path) -> Iterator[Path]:
+        if path == salad / "trip":
+            assert policy() == before
+        return original_iterdir(path)
+
+    monkeypatch.setattr(Path, "open", record)
+    monkeypatch.setattr(Path, "iterdir", list_directory)
+    result = run(salad, collection, *options)
+    assert result.exit_code == 0, result.output
+    # Only the moves read it again, after it was read without downloading
+    assert opened[0] == 1
+    if options:
+        assert set(opened) == {1}
