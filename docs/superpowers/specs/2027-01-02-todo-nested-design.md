@@ -40,6 +40,9 @@ SALAD/trip/raw/c.jpg  (missing)         SALAD/todo/trip/raw/c.jpg
   candidate, and is marked `(same by metadata)`. It used to stop the whole run.
   With `--compare-bytes`, download it and compare the bytes. Warn about matching
   by metadata if the salad or the collection has such files.
+- "Only in iCloud" means that the content isn't on the disk, which macOS says about
+  each file (`SF_DATALESS`). Being in an iCloud folder doesn't matter: files there
+  which are downloaded are compared by bytes as any other local files.
 - Show paths relative to SALAD.
 
 ## Emptied directories
