@@ -71,6 +71,7 @@ $ cindy todo ~/Pictures/foto/unsorted ~/Pictures/foto/albums --compare-bytes
 Cindy checks each file in the first directory, including all its subdirectories, against the whole collection, even on another disk.
 It moves matches into `done` and the rest into `todo` in the first directory, leaving the collection alone.
 Both keep the structure of the subdirectories, e.g. `trip/raw/c.jpg` moves to `todo/trip/raw/c.jpg`.
+At the very end it says how many files went to each.
 It creates both directories if needed and skips their contents on later runs.
 Directories called `done` or `todo` deeper inside are ordinary ones.
 The same location rules and `--force` apply to the first directory as for sorting.

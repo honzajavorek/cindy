@@ -232,7 +232,7 @@ def todo(
             salad, collection, outputs, compare_bytes=compare_bytes
         )
         with nullcontext() if compare_bytes else prevent_downloads():
-            moves = plan_todo(
+            moves, counts = plan_todo(
                 salad, collection, found.files, inventory, compare_bytes=compare_bytes
             )
             check_outputs(salad, outputs, moves, found.directories)
@@ -246,6 +246,7 @@ def todo(
     if dry_run:
         for directory in emptied:
             click.echo(f"Would move {directory.relative_to(salad)} to the Trash")
+        click.echo(counts)
         return
 
     with all_or_nothing() as transaction:
@@ -256,7 +257,11 @@ def todo(
             transaction.move(move)
         transaction.check_stopped()
     # Only now, because there's no way back from the Trash
-    trash_emptied(salad, emptied, found.identities)
+    try:
+        trash_emptied(salad, emptied, found.identities)
+    finally:
+        # Last, so that it's not lost among the other lines
+        click.echo(counts)
 
 
 def check_roots(salad: Path, collection: Path) -> None:
@@ -341,8 +346,11 @@ def plan_todo(
     inventory: Sequence[File],
     *,
     compare_bytes: bool,
-) -> list[Move]:
-    """Show the evidence for each match and plan all moves before making any"""
+) -> tuple[list[Move], str]:
+    """Show the evidence for each match and plan all moves before making any
+
+    Also return the summary, to be shown at the end.
+    """
     offloaded = any(file.offloaded for file in (*files, *inventory))
     if not compare_bytes and offloaded:
         click.echo(
@@ -368,8 +376,7 @@ def plan_todo(
         else:
             click.echo(f"Todo: {name}")
             moves.append(Move(source.path, salad / "todo" / name, "no match"))
-    click.echo(summary(matches))
-    return moves
+    return moves, summary(matches)
 
 
 def trash_emptied(

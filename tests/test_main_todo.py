@@ -323,7 +323,10 @@ def test_nested(salad: Path, collection: Path, trashed: Path) -> None:
     assert {path.name for path in trashed.iterdir()} == {"trip", "empty"}
     assert "Done: trip/a.jpg matches a.jpg (same by bytes)" in result.output
     assert "Todo: trip/raw/c.jpg" in result.output
-    assert "Moved 2 emptied directories to the Trash" in result.output
+    assert result.output.endswith(
+        "Moved 2 emptied directories to the Trash\n"
+        "Done: 1 file (1 by bytes)\nTodo: 2 files\n"
+    )
 
 
 def test_nested_dry_run(salad: Path, collection: Path, trashed: Path) -> None:
@@ -336,6 +339,7 @@ def test_nested_dry_run(salad: Path, collection: Path, trashed: Path) -> None:
     assert "Would move trip to the Trash\n" in result.output
     assert "Would move empty to the Trash\n" in result.output
     assert "trip/raw to the Trash" not in result.output
+    assert result.output.endswith("Done: 1 file (1 by bytes)\nTodo: 2 files\n")
 
 
 def test_rerun_adds_to_existing_directories(salad: Path, collection: Path) -> None:
@@ -448,7 +452,10 @@ def test_trash_refuses_directory(
         result = run(salad, collection)
     assert result.exit_code == 1
     assert "refused" in result.output
-    assert "Files are sorted, but some directories stay, see above" in result.output
+    assert result.output.endswith(
+        "Done: 1 file (1 by bytes)\nTodo: 2 files\n"
+        "Error: Files are sorted, but some directories stay, see above\n"
+    )
     assert (salad / "empty").is_dir()
     assert (salad / "done/trip/a.jpg").is_file()
     assert [path.name for path in trashed.iterdir()] == ["trip"]
